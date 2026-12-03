@@ -41,6 +41,15 @@ public func revealedAnswerLines(_ exercise: ExerciseArtifact, submittedText: Str
     return closestAnswerFirst(submittedText, exercise.answer)
 }
 
+/// What the Closest answer reveal shows after a wrong answer (issue #167): the closest accepted answer (the grader's,
+/// else the device's pick) first, then the other accepted answers for the "Also accepted" fold. Word bank and match
+/// answers are tokens of one selection, so they show the single closest line, as before.
+public func closestAnswerLines(_ exercise: ExerciseArtifact, feedback: AnswerFeedback, submittedText: String) -> [String] {
+    let closest = closestAnswerVariant(exercise, feedback: feedback, submittedText: submittedText).text
+    if exercise.type == .wordBank || exercise.type == .match { return [closest] }
+    return [closest] + revealedAnswerLines(exercise, submittedText: submittedText).filter { $0 != closest }
+}
+
 /// Match and speak answers are not typed, so the revealed answer also echoes what was submitted.
 public func showsYourAnswer(_ renderType: ExerciseType) -> Bool {
     return renderType == .match || renderType == .speak
@@ -52,6 +61,43 @@ public func yourAnswerLine(_ submittedText: String) -> String {
 
 public func alsoAcceptedTitle(count: Int) -> String {
     return "Also accepted (\(count))"
+}
+
+// MARK: Answer reveals (issue #167)
+
+/// The reveal button's visible label, also the heading over the revealed answer.
+public func answerRevealTitle(_ kind: AnswerRevealKind) -> String {
+    switch kind {
+    case .closest: return "Closest answer"
+    case .textbook: return "Textbook answer"
+    case .informal: return "Informal answer"
+    }
+}
+
+/// The SF Symbol on the reveal button.
+public func answerRevealSymbol(_ kind: AnswerRevealKind) -> String {
+    switch kind {
+    case .closest: return "scope"
+    case .textbook: return "graduationcap"
+    case .informal: return "bubble.left.and.bubble.right"
+    }
+}
+
+/// The reveal button's accessible name: "Show the closest answer" while closed, "Hide the closest answer" while open.
+public func answerRevealAccessibilityLabel(_ kind: AnswerRevealKind, open: Bool) -> String {
+    return (open ? "Hide the " : "Show the ") + answerRevealTitle(kind).lowercased()
+}
+
+/// Whether opening a reveal plays its recording: Textbook and Informal do; Closest doesn't (the play button speaks it).
+public func playsOnReveal(_ kind: AnswerRevealKind) -> Bool {
+    return kind != .closest
+}
+
+/// The reveals shown after tapping `kind`: a tap reveals that answer, a second tap hides it again.
+public func toggledReveals(_ shown: Set<AnswerRevealKind>, _ kind: AnswerRevealKind) -> Set<AnswerRevealKind> {
+    var next = shown
+    if next.contains(kind) { next.remove(kind) } else { next.insert(kind) }
+    return next
 }
 
 // MARK: Report

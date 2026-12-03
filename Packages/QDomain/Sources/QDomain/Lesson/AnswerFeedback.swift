@@ -35,12 +35,16 @@ public struct AnswerFeedback: Equatable, Sendable {
     public var xp: Int
     /// The grader's separator edits for an accepted answer whose half-spaces or spaces were off.
     public var separators: SeparatorMarks?
+    /// Issue #167: on a wrong answer, the grader's nearest accepted answer variant (text and answer-variant index).
+    /// nil otherwise, and when the grader build predates it; `closestAnswerVariant` then falls back on the device's own pick.
+    public var closest: AnswerVariant?
 
-    public init(verdict: AnswerVerdict, note: String?, xp: Int, separators: SeparatorMarks?) {
+    public init(verdict: AnswerVerdict, note: String?, xp: Int, separators: SeparatorMarks?, closest: AnswerVariant? = nil) {
         self.verdict = verdict
         self.note = note
         self.xp = xp
         self.separators = separators
+        self.closest = closest
     }
 }
 
@@ -200,6 +204,12 @@ private func graderRequest(_ exercise: GradedExercise, _ submittedText: String, 
     )
 }
 
+/// The grader's closest answer (issue #167), when it sent a usable one: older builds send neither field.
+private func graderClosestAnswer(_ response: GraderResponse) -> AnswerVariant? {
+    guard let text = response.closestAnswer, !text.isEmpty, let index = response.closestAnswerIndex, index >= 0 else { return nil }
+    return AnswerVariant(index: index, text: text)
+}
+
 /// The feedback for `submittedText` against `exercise`: the verdict and XP from `grader`, plus the note. Without a grader, or when it can't interpret the request, the result is `.pending` (no verdict, no XP; the server grades on submit), as on Android.
 public func checkAnswer(
     _ grader: Grader?,
@@ -217,10 +227,11 @@ public func checkAnswer(
 
     let verdict = verdictOf(response)
     let xp = response.xp ?? 0
+    let closest = verdict == .incorrect ? graderClosestAnswer(response) : nil
     // Selection-based: a typo is structurally impossible either way, and there is nothing typed to describe.
-    if selection { return AnswerFeedback(verdict: verdict, note: nil, xp: xp, separators: nil) }
+    if selection { return AnswerFeedback(verdict: verdict, note: nil, xp: xp, separators: nil, closest: closest) }
     // A separator difference alone is accepted with correction, so a wrong answer is wrong for more than its spacing.
-    if verdict == .incorrect { return AnswerFeedback(verdict: verdict, note: nil, xp: xp, separators: nil) }
+    if verdict == .incorrect { return AnswerFeedback(verdict: verdict, note: nil, xp: xp, separators: nil, closest: closest) }
     let romanized = exercise.scriptMode == .romanized
     let spacingMatters = Languages.isPersian(courseCode) && !romanized
     let edits = response.separatorEdits ?? []
