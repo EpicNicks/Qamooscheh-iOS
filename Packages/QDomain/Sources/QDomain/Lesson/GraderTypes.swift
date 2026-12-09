@@ -67,8 +67,14 @@ public struct GraderResponse: Equatable, Sendable {
     public var separatorEdits: [SeparatorEdit]?
     public var error: String?
     public var xp: Int?
+    /// Persian, issue #167: on an Incorrect verdict only, the accepted answer variant nearest the submission and its
+    /// answer-variant index (the index answerVariantAudio uses). Advisory; older grader builds omit both.
+    public var closestAnswer: String?
+    public var closestAnswerIndex: Int?
 
-    public init(verdict: String? = "Incorrect", matchedAnswer: String? = nil, correct: Bool = false, acceptedWithCorrection: Bool = false, reasons: [String] = [], separatorEdits: [SeparatorEdit]? = nil, error: String? = nil, xp: Int? = 0) {
+    public init(verdict: String? = "Incorrect", matchedAnswer: String? = nil, correct: Bool = false, acceptedWithCorrection: Bool = false, reasons: [String] = [], separatorEdits: [SeparatorEdit]? = nil, error: String? = nil, xp: Int? = 0, closestAnswer: String? = nil, closestAnswerIndex: Int? = nil) {
+        self.closestAnswer = closestAnswer
+        self.closestAnswerIndex = closestAnswerIndex
         self.verdict = verdict
         self.matchedAnswer = matchedAnswer
         self.correct = correct

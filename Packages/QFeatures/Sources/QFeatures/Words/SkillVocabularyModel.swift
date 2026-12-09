@@ -30,20 +30,34 @@ public final class SkillVocabularyModel: ObservableObject {
     public let skillKey: String?
     @Published public private(set) var requestedScope: VocabScope
     @Published public var query: String = ""
+    /// The learner's lesson setting for vowel and ezafe marks, which the verb forms view follows.
+    @Published public private(set) var vowelMarks: Bool = true
 
     private let now: () -> Date
+    private let readVowelMarks: (@Sendable () async -> Bool)?
     private var forwarding: AnyCancellable?
 
-    public init(store: VocabularyStore, unitKey: String, skillKey: String?, now: @escaping () -> Date = { Date() }) {
+    public init(
+        store: VocabularyStore, unitKey: String, skillKey: String?, now: @escaping () -> Date = { Date() },
+        vowelMarks: (@Sendable () async -> Bool)? = nil
+    ) {
         self.store = store
         self.unitKey = unitKey
         self.skillKey = skillKey
         self.now = now
+        self.readVowelMarks = vowelMarks
         self.requestedScope = skillKey != nil ? .lesson : .unit
         forwarding = store.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
     }
 
     public func refresh() async { await store.refresh() }
+
+    /// Re-reads the vowel-marks setting (on every appearance, so a change in Settings shows); keeps the default without a reader.
+    public func loadVowelMarks() async {
+        guard let read = readVowelMarks else { return }
+        let on = await read()
+        if on != vowelMarks { vowelMarks = on }
+    }
 
     public func setScope(_ scope: VocabScope) { requestedScope = scope }
 
@@ -77,13 +91,23 @@ public final class SkillVocabularyModel: ObservableObject {
         case .unit: tags = unitVocabTags(content.units, unitKey: unitKey)
         case .course: tags = courseVocabTags(content.units)
         }
-        let all = vocabTerms(
-            tags: tags, lexemes: content.lexemes, cards: store.cards, starred: Set(store.starredTags), now: now())
-        return filterVocabTerms(all, query: query)
+        let starred = Set(store.starredTags)
+        let date = now()
+        let taught = vocabTerms(
+            tags: tags, lexemes: content.lexemes, cards: store.cards, starred: starred, now: date, verbs: content.verbs)
+        return searchVocabTerms(
+            taught: taught, query: query, lexemes: content.lexemes, verbs: content.verbs,
+            cards: store.cards, starred: starred, now: date)
     }
 
-    public var emptyText: String {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? "Nothing here yet." : "No words match \"\(trimmed)\"."
+    /// Which empty-list copy applies; a whole-course search miss also offers dictionary links.
+    public var emptyKind: VocabEmptyKind { vocabEmptyKind(query: query, scope: scope) }
+
+    public var emptyText: String { emptyKind.text }
+
+    /// Wiktionary then Vajehyab for a whole-course search miss; empty otherwise.
+    public var dictionaryLookups: [DictionaryLink] {
+        guard let lookup = emptyKind.lookupQuery else { return [] }
+        return dictionaryLinks(query: lookup)
     }
 }

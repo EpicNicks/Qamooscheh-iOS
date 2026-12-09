@@ -280,6 +280,7 @@ public struct LessonScreen: View {
                 review: review,
                 onContinue: { session.continueOn() },
                 onPlayAnswer: session.canPlayAnswer ? { session.playAnswer() } : nil,
+                onPlayReveal: { session.playReveal($0) },
                 reportForm: session.reportForm
             )
         } else if let keyboard = session.keyboard, session.inAppKeyboard {

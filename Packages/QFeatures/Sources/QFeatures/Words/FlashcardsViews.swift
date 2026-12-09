@@ -228,34 +228,65 @@ struct FlashcardView: View {
     }
 }
 
+/// One part of the vocabulary showcase; each is snapshotted on its own so no render is too tall to draw.
+public enum VocabularyShowcaseSection: String, CaseIterable, Sendable {
+    /// The lesson word list (plain nouns and greetings).
+    case list
+    /// The verb lesson list: an infinitive card and a conjugated form with its base-verb row.
+    case verbs
+    /// The verb forms view, present tense, with vowel marks.
+    case verbFormsPresent
+    /// The verb forms view, negative simple past, without vowel marks.
+    case verbFormsPastNegative
+    /// A graded translation card and a self-rated card.
+    case flashcards
+    /// A whole-course search that matches nothing: "Word not found in course." and the dictionary buttons.
+    case courseMiss
+}
+
 /// Fixed-content vocabulary list and flashcards for snapshot tests. `large` renders at an accessibility Dynamic Type size.
 public struct VocabularyShowcase: View {
     private let large: Bool
+    private let section: VocabularyShowcaseSection
     @StateObject private var list: SkillVocabularyModel
     private let card: FlashcardWord
     private let word2: FlashcardWord
     @Environment(\.colorScheme) private var colorScheme
 
-    public init(large: Bool = false) {
+    public init(large: Bool = false, section: VocabularyShowcaseSection = .list) {
         self.large = large
+        self.section = section
         let salam = "\u{0633}\u{0644}\u{0627}\u{0645}"
         let khoda = "\u{062E}\u{062F}\u{0627}\u{062D}\u{0627}\u{0641}\u{0638}"
         let nan = "\u{0646}\u{0627}\u{0646}<n>"
+        let lemma = VerbFormsSample.infinitive
+        let kharidan = lemma + "<v>"
+        let kharidam = "\u{062E}\u{0631}\u{06CC}\u{062F}\u{0645}<v>"
         let lexemes: [String: LexemeIndexEntry] = [
             salam: LexemeIndexEntry(gloss: "hello", romanization: "salam", romanizationIsAuthored: true),
             khoda: LexemeIndexEntry(gloss: "goodbye", romanization: "khodahafez", romanizationIsAuthored: true),
             nan: LexemeIndexEntry(gloss: "bread", romanization: "nan", romanizationIsAuthored: true),
+            kharidan: LexemeIndexEntry(
+                gloss: "to buy", pos: "verb", verbForm: "infinitive", lemma: lemma, romanization: "kharidan", romanizationIsAuthored: true),
+            kharidam: LexemeIndexEntry(
+                gloss: "I bought", pos: "verb", verbForm: "conjugated", lemma: lemma, romanization: "kharidam", romanizationIsAuthored: true),
         ]
         let units = [UnitVocab(unitKey: "u1", title: "Greetings", lessons: [
             LessonVocab(unitKey: "u1", skillKey: "s1", title: "Hello and goodbye", tags: [salam, khoda, nan]),
+            LessonVocab(unitKey: "u1", skillKey: "s2", title: "Shopping", tags: [kharidan, kharidam]),
         ])]
         let now = Date()
         let cards = [
             salam: CardState(lexemeTag: salam, stability: 20, difficulty: 5, lastReviewedAt: now, dueAt: now.addingTimeInterval(86400), reviewCount: 4, lapseCount: 0),
             khoda: CardState(lexemeTag: khoda, stability: 3, difficulty: 5, lastReviewedAt: now, dueAt: now.addingTimeInterval(-3600), reviewCount: 1, lapseCount: 0),
         ]
-        let store = VocabularyStore.preview(content: VocabContent(courseCode: "fa", units: units, lexemes: lexemes), cards: cards, starred: [salam])
-        _list = StateObject(wrappedValue: SkillVocabularyModel(store: store, unitKey: "u1", skillKey: "s1", now: { now }))
+        let store = VocabularyStore.preview(content: VocabContent(courseCode: "fa", units: units, lexemes: lexemes, verbs: [lemma: VerbFormsSample.entry]), cards: cards, starred: [salam])
+        let listModel = SkillVocabularyModel(store: store, unitKey: "u1", skillKey: section == .verbs ? "s2" : "s1", now: { now })
+        if section == .courseMiss {
+            listModel.setScope(.course)
+            listModel.query = "\u{06A9}\u{062A}\u{0627}\u{0628}"
+        }
+        _list = StateObject(wrappedValue: listModel)
         card = FlashcardWord(tag: salam, surface: salam, entry: lexemes[salam]!)
         word2 = FlashcardWord(tag: khoda, surface: khoda, entry: lexemes[khoda]!)
     }
@@ -263,10 +294,17 @@ public struct VocabularyShowcase: View {
     public var body: some View {
         let p = colorScheme == .dark ? AppPalette.dark : AppPalette.light
         VStack(alignment: .leading, spacing: 24) {
-            SkillVocabularyContent(model: list)
-            Divider()
-            FlashcardView(word: word2, courseCode: "fa", kind: .translation, p: p, flipped: true, typed: "goodbye", graded: true) { _ in }
-            FlashcardView(word: card, courseCode: "fa", kind: .selfRated, p: p) { _ in }
+            switch section {
+            case .list, .verbs, .courseMiss:
+                SkillVocabularyContent(model: list)
+            case .verbFormsPresent:
+                VerbFormsView(entry: VerbFormsSample.entry, courseCode: "fa", vowelMarks: true)
+            case .verbFormsPastNegative:
+                VerbFormsView(entry: VerbFormsSample.entry, courseCode: "fa", vowelMarks: false, tense: "simplePast", negative: true)
+            case .flashcards:
+                FlashcardView(word: word2, courseCode: "fa", kind: .translation, p: p, flipped: true, typed: "goodbye", graded: true) { _ in }
+                FlashcardView(word: card, courseCode: "fa", kind: .selfRated, p: p) { _ in }
+            }
         }
         .padding(16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

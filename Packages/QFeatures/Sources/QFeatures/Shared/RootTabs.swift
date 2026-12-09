@@ -2,6 +2,7 @@ import SwiftUI
 import QModel
 import QDomain
 import QDesign
+import QData
 import Combine
 
 // The five tab bodies behind the app's TabView. Each owns its NavigationStack path; pushes use `AppRoute`.
@@ -94,16 +95,38 @@ public struct LibraryTab: View {
 public struct ReviewTab: View {
     @ObservedObject private var shell: SignedInShell
     @State private var path: [AppRoute] = []
+    @StateObject private var roughSpots: RoughSpotsAvailability
+    @Environment(\.startLesson) private var startLesson
 
     public init(shell: SignedInShell) {
         self.shell = shell
+        _roughSpots = StateObject(wrappedValue: RoughSpotsAvailability(source: shell.app?.roughSpots))
     }
 
     public var body: some View {
         NavigationStack(path: $path) {
-            List(AppRoute.reviewEntries, id: \.self) { route in
-                NavigationLink(value: route) { Text(route.title) }
-                    .frame(minHeight: 44)
+            List {
+                ForEach(AppRoute.reviewEntries, id: \.self) { route in
+                    NavigationLink(value: route) { Text(route.title) }
+                        .frame(minHeight: 44)
+                }
+                // Not a pushed screen: it opens the Repack cover through the root's lesson cover.
+                Button(action: { startLesson(LessonRoute.forRoughSpots()) }) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Rough spots")
+                        if !roughSpots.available {
+                            Text(roughSpotsEmptyCaption).font(.caption).foregroundColor(.secondary)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                }
+                .disabled(!roughSpots.available)
+                .accessibilityHint(roughSpots.available ? "Starts a Repack of the words you keep missing" : roughSpotsEmptyCaption)
+            }
+            .task { await roughSpots.refresh() }
+            .refreshable { await roughSpots.refresh() }
+            .onReceive(NotificationCenter.default.publisher(for: LessonSubmitRefresh.notification)) { _ in
+                Task { await roughSpots.refresh() }
             }
             .navigationTitle("Review")
             .navigationDestination(for: AppRoute.self) { route in
@@ -170,7 +193,8 @@ struct AppRouteDestination: View {
         case .themes:
             LibraryView(
                 model: shell.library, onOpenTopic: { path.append(.topic($0)) },
-                onRemix: { startLesson(LessonRoute.forRemix(themeIds: $0).from(.themes)) },
+                onRemix: { startLesson(LessonRoute.forRemix(themeIds: $0.themeIds, includeRoughSpots: $0.includeRoughSpots).from(.themes)) },
+                roughSpots: shell.app?.roughSpots,
                 onOpenSideLibrary: { path.append(.sideLibrary($0)) })
         case .sideLibrary(let kind):
             SideLibraryDestination(
@@ -291,7 +315,13 @@ struct VocabularyDestination: View {
 
     /// An empty `unitKey` offers the whole course.
     init(shell: SignedInShell, unitKey: String, skillKey: String?) {
-        _model = StateObject(wrappedValue: SkillVocabularyModel(store: shell.vocabulary, unitKey: unitKey, skillKey: skillKey))
+        var vowelMarks: (@Sendable () async -> Bool)?
+        if let app = shell.app {
+            let live = ClozeSettings.live(app: app)
+            vowelMarks = { await live.load().prefs.showVowelMarks }
+        }
+        _model = StateObject(wrappedValue: SkillVocabularyModel(
+            store: shell.vocabulary, unitKey: unitKey, skillKey: skillKey, vowelMarks: vowelMarks))
     }
 
     var body: some View {
