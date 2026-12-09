@@ -43,7 +43,8 @@ final class AnswerRevealSessionTests: XCTestCase {
     private let take1 = "../../../audio/" + String(repeating: "b", count: 64) + ".mp3"
     private let take2 = "../../../audio/" + String(repeating: "c", count: 64) + ".mp3"
 
-    private func session(player: PlayerSpy, synth: SynthSpy = SynthSpy(), informalTake: Bool = true) -> LessonSession {
+    /// Read-aloud-after-answering is off unless a test asks for it, so `check()` itself speaks nothing.
+    private func session(player: PlayerSpy, synth: SynthSpy = SynthSpy(), informalTake: Bool = true, speakAnswers: Bool = false) -> LessonSession {
         let exercise = ExerciseArtifact(
             type: .typeIn, scriptMode: .native, prompt: "p", answer: ["a", "b", "c"], tags: ["t"],
             answerAudio: ["v": [take0]], answerVariantAudio: [["v": [take0]], ["v": [take1]], informalTake ? ["v": [take2]] : nil],
@@ -53,7 +54,9 @@ final class AnswerRevealSessionTests: XCTestCase {
         let instance = ExerciseInstance(key: "u/s/0", unitKey: "u", skillKey: "s", ordinal: 0, exercise: exercise, renderType: .typeIn)
         let setup = LessonSetup(courseCode: "fa", courseVersion: 4, instances: [instance])
         let deps = LessonDependencies(grader: ClosestGrader(), gradingOnDevice: true, submit: { _ in LessonSubmitResult.queued }, speech: SpeechService(synthesizer: synth), recordings: player)
-        return LessonSession(setup: setup, dependencies: deps)
+        var prefs = LocalPrefs()
+        prefs.speakAnswers = speakAnswers
+        return LessonSession(setup: setup, prefs: prefs, dependencies: deps)
     }
 
     func testAWrongAnswerOffersClosestThenTextbookThenInformal() throws {
@@ -106,6 +109,14 @@ final class AnswerRevealSessionTests: XCTestCase {
         lesson.setTyped("zz")
         lesson.check()
         lesson.playAnswer()
+        XCTAssertEqual(synth.spoken, ["b"])
+    }
+
+    func testReadAloudAfterAWrongAnswerSpeaksTheClosestAnswerOnce() {
+        let synth = SynthSpy()
+        let lesson = session(player: PlayerSpy(), synth: synth, speakAnswers: true)
+        lesson.setTyped("zz")
+        lesson.check()
         XCTAssertEqual(synth.spoken, ["b"])
     }
 
