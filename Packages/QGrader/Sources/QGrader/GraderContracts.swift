@@ -62,6 +62,9 @@ public struct GraderResponse: Codable, Equatable, Sendable {
     public var error: String?
     public var xp: Int?
     public var separatorEdits: [SeparatorEditResponse]?
+    /// Persian, issue #167: present only on an Incorrect verdict; older grader builds omit them.
+    public var closestAnswer: String?
+    public var closestAnswerIndex: Int?
 
     public init(
         verdict: String?,
@@ -71,7 +74,9 @@ public struct GraderResponse: Codable, Equatable, Sendable {
         reasons: [String] = [],
         error: String? = nil,
         xp: Int? = nil,
-        separatorEdits: [SeparatorEditResponse]? = nil
+        separatorEdits: [SeparatorEditResponse]? = nil,
+        closestAnswer: String? = nil,
+        closestAnswerIndex: Int? = nil
     ) {
         self.verdict = verdict
         self.matchedAnswer = matchedAnswer
@@ -81,10 +86,12 @@ public struct GraderResponse: Codable, Equatable, Sendable {
         self.error = error
         self.xp = xp
         self.separatorEdits = separatorEdits
+        self.closestAnswer = closestAnswer
+        self.closestAnswerIndex = closestAnswerIndex
     }
 
     private enum CodingKeys: String, CodingKey {
-        case verdict, matchedAnswer, correct, acceptedWithCorrection, reasons, error, xp, separatorEdits
+        case verdict, matchedAnswer, correct, acceptedWithCorrection, reasons, error, xp, separatorEdits, closestAnswer, closestAnswerIndex
     }
 
     public init(from decoder: Decoder) throws {
@@ -97,5 +104,7 @@ public struct GraderResponse: Codable, Equatable, Sendable {
         error = try c.decodeIfPresent(String.self, forKey: .error)
         xp = try c.decodeIfPresent(Int.self, forKey: .xp)
         separatorEdits = try c.decodeIfPresent([SeparatorEditResponse].self, forKey: .separatorEdits)
+        closestAnswer = try c.decodeIfPresent(String.self, forKey: .closestAnswer)
+        closestAnswerIndex = try c.decodeIfPresent(Int.self, forKey: .closestAnswerIndex)
     }
 }

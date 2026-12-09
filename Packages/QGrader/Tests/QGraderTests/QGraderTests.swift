@@ -26,6 +26,19 @@ final class QGraderTests: XCTestCase {
         XCTAssertNil(r.error)
     }
 
+    func testIncorrectResponseDecodesClosestAnswer() throws {
+        let wire = #"{"verdict":"Incorrect","correct":false,"acceptedWithCorrection":false,"reasons":[],"xp":0,"closestAnswer":"b c","closestAnswerIndex":1}"#
+        let r = try JSONDecoder().decode(GraderResponse.self, from: Data(wire.utf8))
+        XCTAssertEqual(r.closestAnswer, "b c")
+        XCTAssertEqual(r.closestAnswerIndex, 1)
+    }
+
+    func testOlderResponseWithoutClosestAnswerDecodes() throws {
+        let r = try JSONDecoder().decode(GraderResponse.self, from: Data(#"{"verdict":"Incorrect","reasons":[]}"#.utf8))
+        XCTAssertNil(r.closestAnswer)
+        XCTAssertNil(r.closestAnswerIndex)
+    }
+
     func testErrorResponseDecodesWithoutReasons() throws {
         let r = try JSONDecoder().decode(GraderResponse.self, from: Data(#"{"error":"unknown exerciseType"}"#.utf8))
         XCTAssertNil(r.verdict)

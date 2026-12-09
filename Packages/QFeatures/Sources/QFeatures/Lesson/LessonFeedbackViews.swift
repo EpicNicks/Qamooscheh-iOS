@@ -97,6 +97,7 @@ public struct AnswerFeedbackView: View {
     private let review: FeedbackReview
     private let onContinue: () -> Void
     private let onPlayAnswer: (() -> Void)?
+    private let onPlayReveal: ((AnswerReveal) -> Void)?
     private let reportForm: ExerciseReportForm?
     private let startRevealed: Bool
     private let animated: Bool
@@ -105,6 +106,7 @@ public struct AnswerFeedbackView: View {
         review: FeedbackReview,
         onContinue: @escaping () -> Void,
         onPlayAnswer: (() -> Void)? = nil,
+        onPlayReveal: ((AnswerReveal) -> Void)? = nil,
         reportForm: ExerciseReportForm? = nil,
         startRevealed: Bool = false,
         animated: Bool = true
@@ -112,6 +114,7 @@ public struct AnswerFeedbackView: View {
         self.review = review
         self.onContinue = onContinue
         self.onPlayAnswer = onPlayAnswer
+        self.onPlayReveal = onPlayReveal
         self.reportForm = reportForm
         self.startRevealed = startRevealed
         self.animated = animated
@@ -119,23 +122,26 @@ public struct AnswerFeedbackView: View {
 
     public var body: some View {
         AnswerFeedbackContent(
-            review: review, onContinue: onContinue, onPlayAnswer: onPlayAnswer,
+            review: review, onContinue: onContinue, onPlayAnswer: onPlayAnswer, onPlayReveal: onPlayReveal,
             reportForm: reportForm, startRevealed: startRevealed, animated: animated
         )
         .id(feedbackResetKey(instanceKey: review.instance.key, submittedText: review.submittedText))
     }
 }
 
-/// Holds the per-answer state; `.id` on it resets revealed/reporting/showOthers for each new answer.
+/// Holds the per-answer state; `.id` on it resets the open answers, reporting and showOthers for each new answer.
 private struct AnswerFeedbackContent: View {
     let review: FeedbackReview
     let onContinue: () -> Void
     let onPlayAnswer: (() -> Void)?
+    let onPlayReveal: ((AnswerReveal) -> Void)?
     let reportForm: ExerciseReportForm?
     let startRevealed: Bool
     let animated: Bool
 
-    @State private var revealed = false
+    /// Which of the Closest / Textbook / Informal answers are open (issue #167). nil until the first tap, so
+    /// `startRevealed` (snapshots) opens Closest without a tap.
+    @State private var tappedReveals: Set<AnswerRevealKind>?
     @State private var reporting = false
     @State private var showOthers = false
     @Environment(\.colorScheme) private var colorScheme
@@ -145,8 +151,10 @@ private struct AnswerFeedbackContent: View {
         let kind = feedbackKind(review.feedback.verdict)
         let fill: UInt32 = kind == .pending ? p.surface : (kind == .correct ? p.successBg : p.dangerBg)
         let accent: UInt32 = kind == .pending ? p.textMuted : (kind == .correct ? p.success : p.danger)
-        let lines = revealedAnswerLines(review.instance.exercise, submittedText: review.submittedText)
+        let lines = closestAnswerLines(review.instance.exercise, feedback: review.feedback, submittedText: review.submittedText)
         let others = Array(lines.dropFirst())
+        let reveals = answerReveals(review.instance.exercise, feedback: review.feedback, submittedText: review.submittedText)
+        let open = shownReveals
         VStack(alignment: .leading, spacing: Spacing.standard.s2) {
             switch kind {
             case .pending:
@@ -179,22 +187,20 @@ private struct AnswerFeedbackContent: View {
             if let note = review.feedback.note {
                 Text(note).font(.system(size: 15)).foregroundColor(Color(argb: p.text))
             }
-            if kind == .incorrect {
-                if revealed || startRevealed {
-                    if let first = lines.first {
-                        AnnotatedText(first, scriptMode: review.instance.exercise.scriptMode, tags: review.instance.exercise.tags, fontSize: 20)
-                    }
-                    if !others.isEmpty {
-                        Button("\u{25B8} " + alsoAcceptedTitle(count: others.count)) { showOthers = true }
+            if !reveals.isEmpty {
+                revealButtons(reveals, open: open, accent: accent, p: p)
+                ForEach(reveals.filter { open.contains($0.kind) }, id: \.kind) { reveal in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(answerRevealTitle(reveal.kind))
+                            .font(.system(size: 13, weight: .semibold))
                             .foregroundColor(Color(argb: p.textMuted))
+                            .accessibilityAddTraits(.isHeader)
+                        if reveal.kind == .closest {
+                            closestAnswer(lines: lines, others: others, p: p)
+                        } else {
+                            AnnotatedText(reveal.text, scriptMode: review.instance.exercise.scriptMode, tags: review.instance.exercise.tags, fontSize: 18)
+                        }
                     }
-                    if showsYourAnswer(review.instance.renderType) {
-                        Text(yourAnswerLine(review.submittedText)).foregroundColor(Color(argb: p.text))
-                    }
-                } else {
-                    Button("Reveal answer?") { revealed = true }
-                        .font(.system(size: 16, weight: .bold))
-                        .foregroundColor(Color(argb: accent))
                 }
             }
             Button(action: onContinue) {
@@ -218,6 +224,57 @@ private struct AnswerFeedbackContent: View {
             if let form = reportForm {
                 ReportIssueHost(form: form, onClose: { reporting = false })
             }
+        }
+    }
+
+    /// The open answers: what was tapped, or Closest alone before any tap when the panel starts revealed.
+    private var shownReveals: Set<AnswerRevealKind> {
+        return tappedReveals ?? (startRevealed ? [.closest] : [])
+    }
+
+    /// The closest answer, then the fold of the other accepted answers, and for an untyped answer what was submitted.
+    @ViewBuilder
+    private func closestAnswer(lines: [String], others: [String], p: AppPalette) -> some View {
+        if let first = lines.first {
+            AnnotatedText(first, scriptMode: review.instance.exercise.scriptMode, tags: review.instance.exercise.tags, fontSize: 20)
+        }
+        if !others.isEmpty {
+            Button("\u{25B8} " + alsoAcceptedTitle(count: others.count)) { showOthers = true }
+                .foregroundColor(Color(argb: p.textMuted))
+        }
+        if showsYourAnswer(review.instance.renderType) {
+            Text(yourAnswerLine(review.submittedText)).foregroundColor(Color(argb: p.text))
+        }
+    }
+
+    /// One icon-and-label button per reveal (issue #167), in row order; they stack in a column when the row won't fit.
+    /// A tap opens that answer and a second tap closes it. Textbook and Informal play their own recording as they open;
+    /// Closest plays nothing itself (the play button speaks the closest answer).
+    private func revealButtons(_ reveals: [AnswerReveal], open: Set<AnswerRevealKind>, accent: UInt32, p: AppPalette) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: Spacing.standard.s2) { revealButtonList(reveals, open: open, accent: accent, p: p) }
+            VStack(alignment: .leading, spacing: Spacing.standard.s2) { revealButtonList(reveals, open: open, accent: accent, p: p) }
+        }
+    }
+
+    private func revealButtonList(_ reveals: [AnswerReveal], open: Set<AnswerRevealKind>, accent: UInt32, p: AppPalette) -> some View {
+        ForEach(reveals, id: \.kind) { reveal in
+            let isOpen = open.contains(reveal.kind)
+            Button(action: {
+                tappedReveals = toggledReveals(open, reveal.kind)
+                if !isOpen && playsOnReveal(reveal.kind) { onPlayReveal?(reveal) }
+            }) {
+                Label(answerRevealTitle(reveal.kind), systemImage: answerRevealSymbol(reveal.kind))
+                    .font(.system(size: 15, weight: .semibold))
+                    .lineLimit(1)
+                    .fixedSize()
+                    .foregroundColor(Color(argb: isOpen ? p.primaryContrast : accent))
+                    .padding(.horizontal, Spacing.standard.s2)
+                    .frame(minHeight: 44)
+                    .background(RoundedRectangle(cornerRadius: Radii.standard.md).fill(Color(argb: isOpen ? accent : p.surface)))
+                    .overlay(RoundedRectangle(cornerRadius: Radii.standard.md).stroke(Color(argb: accent)))
+            }
+            .accessibilityLabel(answerRevealAccessibilityLabel(reveal.kind, open: isOpen))
         }
     }
 

@@ -702,9 +702,23 @@ public final class LessonSession: ObservableObject {
 
     public func playAnswer() {
         guard let shown = review else { return }
-        let lines = revealedAnswerLines(shown.instance.exercise, submittedText: shown.submittedText)
+        // After a wrong answer this speaks the closest answer the Closest reveal shows (issue #167).
+        let lines = shown.feedback.verdict == .incorrect
+            ? closestAnswerLines(shown.instance.exercise, feedback: shown.feedback, submittedText: shown.submittedText)
+            : revealedAnswerLines(shown.instance.exercise, submittedText: shown.submittedText)
         guard let line = lines.first else { return }
         speak(line, slow: false)
+    }
+
+    /// Plays a revealed Textbook or Informal answer's own recording (issue #167), when it has one; a reveal without a
+    /// take stays silent, and Closest plays nothing here. Free: it touches no plays, XP or attempt state.
+    public func playReveal(_ reveal: AnswerReveal) {
+        guard playsOnReveal(reveal.kind), let shown = review, let player = deps.recordings,
+              let path = Recordings.pickRecording(revealRecording(shown.instance.exercise, variantIndex: reveal.variantIndex),
+                                                  choice: VoiceChoice(preferredVoice: nil, defaultVoice: nil)),
+              let key = RecordingKeys.storeKey(courseCode: setup.courseCode, version: setup.courseVersion, path: path)
+        else { return }
+        player.play(keys: [key], rate: 1) { _ in }
     }
 
     public func speakTile(_ tile: String) {

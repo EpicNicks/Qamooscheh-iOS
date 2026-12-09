@@ -145,8 +145,23 @@ public struct ExerciseArtifact: Codable, Equatable, Sendable {
     /// Dedicated slow readings of the prompt and answer, when a voice has one.
     public var promptSlowAudio: SlowAudioMap?
     public var answerSlowAudio: SlowAudioMap?
+    /// Issue #167: each answer variant's register ("formal", "informal", "literal"), by answer-variant index
+    /// (the same index as answerVariantAudio); nil entries are unclassified, and the field is nil when nothing is authored.
+    /// Kept as raw strings so a value this build doesn't know decodes rather than failing the lesson.
+    public var answerRegisters: [String?]?
+    /// The first formal variant's index and text (tiles joined with spaces); both nil when no variant is formal.
+    public var textbookAnswerIndex: Int?
+    public var textbookAnswer: String?
+    /// The first informal variant's index and text; both nil when no variant is informal.
+    public var informalAnswerIndex: Int?
+    public var informalAnswer: String?
 
-    public init(type: ExerciseType, scriptMode: ExerciseScriptMode, prompt: String, tiles: [String]? = nil, answer: [String], tags: [String] = [], alternativeAnswers: [[String]]? = nil, promptRomanization: String? = nil, answerRomanization: String? = nil, promptAudio: AudioMap? = nil, answerAudio: AudioMap? = nil, speaker: String? = nil, answerVariantAudio: [AudioMap?]? = nil, promptSlowAudio: SlowAudioMap? = nil, answerSlowAudio: SlowAudioMap? = nil) {
+    public init(type: ExerciseType, scriptMode: ExerciseScriptMode, prompt: String, tiles: [String]? = nil, answer: [String], tags: [String] = [], alternativeAnswers: [[String]]? = nil, promptRomanization: String? = nil, answerRomanization: String? = nil, promptAudio: AudioMap? = nil, answerAudio: AudioMap? = nil, speaker: String? = nil, answerVariantAudio: [AudioMap?]? = nil, promptSlowAudio: SlowAudioMap? = nil, answerSlowAudio: SlowAudioMap? = nil, answerRegisters: [String?]? = nil, textbookAnswerIndex: Int? = nil, textbookAnswer: String? = nil, informalAnswerIndex: Int? = nil, informalAnswer: String? = nil) {
+        self.answerRegisters = answerRegisters
+        self.textbookAnswerIndex = textbookAnswerIndex
+        self.textbookAnswer = textbookAnswer
+        self.informalAnswerIndex = informalAnswerIndex
+        self.informalAnswer = informalAnswer
         self.promptSlowAudio = promptSlowAudio
         self.answerSlowAudio = answerSlowAudio
         self.type = type
@@ -181,6 +196,11 @@ public struct ExerciseArtifact: Codable, Equatable, Sendable {
         self.answerVariantAudio = try c.decodeIfPresent([AudioMap?].self, forKey: .answerVariantAudio)
         self.promptSlowAudio = try c.decodeIfPresent(SlowAudioMap.self, forKey: .promptSlowAudio)
         self.answerSlowAudio = try c.decodeIfPresent(SlowAudioMap.self, forKey: .answerSlowAudio)
+        self.answerRegisters = try c.decodeIfPresent([String?].self, forKey: .answerRegisters)
+        self.textbookAnswerIndex = try c.decodeIfPresent(Int.self, forKey: .textbookAnswerIndex)
+        self.textbookAnswer = try c.decodeIfPresent(String.self, forKey: .textbookAnswer)
+        self.informalAnswerIndex = try c.decodeIfPresent(Int.self, forKey: .informalAnswerIndex)
+        self.informalAnswer = try c.decodeIfPresent(String.self, forKey: .informalAnswer)
     }
 }
 
