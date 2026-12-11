@@ -265,14 +265,15 @@ private struct AnswerFeedbackContent: View {
                 if !isOpen && playsOnReveal(reveal.kind) { onPlayReveal?(reveal) }
             }) {
                 Label(answerRevealTitle(reveal.kind), systemImage: answerRevealSymbol(reveal.kind))
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.system(size: 15, weight: .bold))
                     .lineLimit(1)
                     .fixedSize()
                     .foregroundColor(Color(argb: isOpen ? p.primaryContrast : accent))
                     .padding(.horizontal, Spacing.standard.s2)
                     .frame(minHeight: 44)
                     .background(RoundedRectangle(cornerRadius: Radii.standard.md).fill(Color(argb: isOpen ? accent : p.surface)))
-                    .overlay(RoundedRectangle(cornerRadius: Radii.standard.md).stroke(Color(argb: accent)))
+                    // A real button (ledger register-answer-buttons-look): a 2 pt border and a filled face, solid while open.
+                    .overlay(RoundedRectangle(cornerRadius: Radii.standard.md).stroke(Color(argb: accent), lineWidth: 2))
             }
             .accessibilityLabel(answerRevealAccessibilityLabel(reveal.kind, open: isOpen))
         }

@@ -215,4 +215,46 @@ final class VocabTermsTests: XCTestCase {
         XCTAssertEqual(scopeLabel("A very long lesson title indeed"), "A very long lesso\u{2026}")
         XCTAssertEqual(scopeLabel("Exactly eighteen!!"), "Exactly eighteen!!")
     }
+
+    // Backend#182: a word's other forms and counterpart romanizations find it; auxiliary words are added after verbs.
+    private let gran = "\u{06AF}\u{0631}\u{0627}\u{0646}<adj>"
+    private let gerun = "\u{06AF}\u{0631}\u{0648}\u{0646}"
+    private let dorud = "\u{062F}\u{0631}\u{0648}\u{062F}<interj>"
+    private let mipazi = "\u{0645}\u{06CC}\u{067E}\u{0632}\u{06CC}<v>"
+
+    private var formLexemes: [String: LexemeIndexEntry] {
+        return [
+            gran: LexemeIndexEntry(
+                gloss: "expensive", romanization: "gerān", romanizationIsAuthored: true, forms: [gerun],
+                counterparts: [LexemeCounterpart(form: gerun, register: "spoken", romanization: "gerūn")]),
+            dorud: LexemeIndexEntry(gloss: "hello (formal)", romanization: "dorūd", romanizationIsAuthored: true, auxiliary: true),
+            mipazi: LexemeIndexEntry(gloss: "you cook", pos: "verb", verbForm: "conjugated", romanizationIsAuthored: false, auxiliary: true),
+        ]
+    }
+
+    private func formSearch(taughtTags: [String], _ query: String, language: String? = nil) -> [String] {
+        let taught = vocabTerms(tags: taughtTags, lexemes: formLexemes, cards: [:], starred: [], now: now)
+        return searchVocabTerms(
+            taught: taught, query: query, lexemes: formLexemes, verbs: [:], cards: [:], starred: [], now: now, language: language
+        ).map { $0.tag }
+    }
+
+    func testSearchFindsAWordByItsOtherFormsAndCounterpartRomanization() {
+        XCTAssertEqual(formSearch(taughtTags: [gran], gerun), [gran])
+        XCTAssertEqual(formSearch(taughtTags: [gran], "gerūn"), [gran])
+        XCTAssertEqual(formSearch(taughtTags: [gran], "geroon", language: "fa"), [gran])
+    }
+
+    func testSearchAddsAuxiliaryWordsButNotInflectedVerbForms() {
+        XCTAssertEqual(formSearch(taughtTags: [gran], "hello"), [dorud])
+        XCTAssertEqual(formSearch(taughtTags: [gran], "you cook"), [])
+        XCTAssertEqual(formSearch(taughtTags: [dorud], "hello"), [dorud])
+    }
+
+    func testWordFormsRowsLabelTheWordAndEachCounterpart() {
+        let term = vocabTerms(tags: [gran], lexemes: formLexemes, cards: [:], starred: [], now: now)[0]
+        let rows = WordFormsRows(term: term).rows
+        XCTAssertEqual(rows.map { $0.label }, ["Written", "Spoken"])
+        XCTAssertEqual(rows.map { $0.romanization }, ["gerān", "gerūn"])
+    }
 }

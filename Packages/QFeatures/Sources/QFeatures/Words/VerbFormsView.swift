@@ -30,7 +30,7 @@ struct VerbFormsView: View {
         let table = VerbFormsTable(entry: entry, requestedTense: tense, negative: negative, vowelMarks: vowelMarks)
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
-                vocabCourseText(table.infinitive, courseCode: courseCode, size: infinitiveSize, weight: .bold, color: Color(argb: p.text))
+                romanizedForm(table.infinitive, table.infinitiveRomanization, size: infinitiveSize, weight: .bold, p)
                     .accessibilityAddTraits(.isHeader)
                 if let gloss = table.gloss {
                     Text(gloss).font(.headline).foregroundColor(Color(argb: p.text))
@@ -39,9 +39,20 @@ struct VerbFormsView: View {
             if !table.principalParts.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Principal parts").font(.caption.weight(.semibold)).foregroundColor(Color(argb: p.textMuted))
-                    vocabCourseText(
-                        table.principalParts.joined(separator: " \u{00B7} "), courseCode: courseCode,
-                        size: partSize, weight: .semibold, color: Color(argb: p.text))
+                    HStack(alignment: .bottom, spacing: 16) {
+                        ForEach(Array(table.principalParts.enumerated()), id: \.offset) { item in
+                            romanizedForm(item.element, table.principalPartsRomanization[item.offset], size: partSize, weight: .semibold, p)
+                        }
+                    }
+                    .environment(\.layoutDirection, vocabIsRtl(courseCode, table.infinitive) ? .rightToLeft : .leftToRight)
+                }
+            }
+            Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
+                ForEach(table.stems, id: \.label) { stem in
+                    GridRow(alignment: .bottom) {
+                        Text(stem.label).font(.caption.weight(.semibold)).foregroundColor(Color(argb: p.textMuted))
+                        romanizedForm(stem.form, stem.romanization, size: partSize, weight: .semibold, p)
+                    }
                 }
             }
             if let selected = table.tense {
@@ -89,11 +100,32 @@ struct VerbFormsView: View {
     }
 
     private func formCell(_ form: String, _ romanization: String?, _ p: AppPalette) -> some View {
+        romanizedForm(form, romanization, size: cellSize, weight: .regular, p)
+    }
+
+    /// A form with its romanization as visible text directly above it (ledger verb-forms-romanization-above);
+    /// a nil romanization shows none.
+    private func romanizedForm(_ form: String, _ romanization: String?, size: CGFloat, weight: Font.Weight, _ p: AppPalette) -> some View {
+        RomanizedFormView(form: form, romanization: romanization, courseCode: courseCode, size: size, weight: weight, palette: p)
+    }
+}
+
+/// A Persian form with its romanization above it (web RomanizedForm, Android RomanizedText). Shared by the verb-forms
+/// and word-forms sheets; a nil or empty romanization shows none, never a guessed one.
+struct RomanizedFormView: View {
+    let form: String
+    let romanization: String?
+    let courseCode: String?
+    let size: CGFloat
+    let weight: Font.Weight
+    let palette: AppPalette
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            vocabCourseText(form, courseCode: courseCode, size: cellSize, weight: .regular, color: Color(argb: p.text))
             if let roman = romanization, !roman.isEmpty {
-                Text(roman).font(.caption.italic()).foregroundColor(Color(argb: p.textMuted))
+                Text(roman).font(.caption).foregroundColor(Color(argb: palette.textMuted))
             }
+            vocabCourseText(form, courseCode: courseCode, size: size, weight: weight, color: Color(argb: palette.text))
         }
     }
 }

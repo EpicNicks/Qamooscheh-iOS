@@ -161,6 +161,8 @@ struct VocabTermCard: View {
     var onToggleBaseStar: (String) -> Void = { _ in }
     /// Opens a verb's forms by its verbs.json key: the infinitive's own (`term.verbKey`) or its base verb's.
     var onShowForms: (String) -> Void = { _ in }
+    /// Opens the word's forms in each register; shown as a Forms button only when the word has counterparts.
+    var onShowWordForms: (VocabTerm) -> Void = { _ in }
     @ScaledMetric(relativeTo: .body) private var surfaceSize: CGFloat = 18
 
     var body: some View {
@@ -182,6 +184,12 @@ struct VocabTermCard: View {
                         StrengthMeter(strength: term.strength, p: p).padding(.top, 2)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if !term.counterparts.isEmpty {
+                    Button("Forms") { onShowWordForms(term) }
+                        .buttonStyle(.bordered)
+                        .font(.subheadline.weight(.bold))
+                        .accessibilityLabel("\(term.surface): show its spoken and written forms")
                 }
                 StarButton(starred: term.starred, p: p, baseVerb: term.isBaseVerb, action: onToggleStar)
             }
@@ -245,6 +253,7 @@ public struct SkillVocabularyScreen: View {
 struct SkillVocabularyContent: View {
     @ObservedObject var model: SkillVocabularyModel
     @State private var forms: VerbFormsTarget?
+    @State private var wordForms: WordFormsTarget?
     @State private var browser: BrowserTarget?
     @Environment(\.colorScheme) private var colorScheme
 
@@ -282,7 +291,8 @@ struct SkillVocabularyContent: View {
                         term: term, courseCode: model.store.content?.courseCode, p: p,
                         onToggleStar: { Task { await model.store.toggleStar(term.tag) } },
                         onToggleBaseStar: { tag in Task { await model.store.toggleStar(tag) } },
-                        onShowForms: { key in forms = VerbFormsTarget(id: key) })
+                        onShowForms: { key in forms = VerbFormsTarget(id: key) },
+                        onShowWordForms: { term in wordForms = WordFormsTarget(term: term) })
                 }
             } else {
                 VocabStatusView(status: status, p: p) { Task { await model.refresh() } }
@@ -295,6 +305,9 @@ struct SkillVocabularyContent: View {
                     entry: entry, courseCode: model.store.content?.courseCode, vowelMarks: model.vowelMarks,
                     onDone: { forms = nil })
             }
+        }
+        .sheet(item: $wordForms) { target in
+            WordFormsSheet(term: target.term, courseCode: model.store.content?.courseCode, onDone: { wordForms = nil })
         }
         .inAppBrowser($browser)
         .task { await model.loadVowelMarks() }

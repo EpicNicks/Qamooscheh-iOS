@@ -38,8 +38,17 @@ public struct VocabTerm: Equatable, Sendable {
     public var baseVerb: BaseVerbTerm?
     /// For an infinitive, its `lemma` when verbs.json has that verb (the key of its forms table); else nil.
     public var verbKey: String?
+    /// The word's own register, which labels it on the word-forms sheet.
+    public var register: Register?
+    /// Other written forms (counterparts, spellings, half-space variants), which search matches too.
+    public var forms: [String]
+    /// The word in the other register, shown on the word-forms sheet.
+    public var counterparts: [LexemeCounterpart]
 
-    public init(tag: String, surface: String, gloss: String, romanization: String?, starred: Bool, strength: VocabStrength, isBaseVerb: Bool = false, baseVerb: BaseVerbTerm? = nil, verbKey: String? = nil) {
+    public init(tag: String, surface: String, gloss: String, romanization: String?, starred: Bool, strength: VocabStrength, isBaseVerb: Bool = false, baseVerb: BaseVerbTerm? = nil, verbKey: String? = nil, register: Register? = nil, forms: [String] = [], counterparts: [LexemeCounterpart] = []) {
+        self.register = register
+        self.forms = forms
+        self.counterparts = counterparts
         self.tag = tag
         self.surface = surface
         self.gloss = gloss
@@ -95,7 +104,8 @@ public func vocabTerms(
         terms.append(VocabTerm(
             tag: tag, surface: parseLexemeTag(tag).surface, gloss: entry.gloss, romanization: entry.romanization,
             starred: starred.contains(tag), strength: vocabStrength(cards[tag], now: now),
-            isBaseVerb: isBaseVerb(entry), baseVerb: base, verbKey: infinitiveVerbKey(entry, verbs: verbs)))
+            isBaseVerb: isBaseVerb(entry), baseVerb: base, verbKey: infinitiveVerbKey(entry, verbs: verbs),
+            register: entry.register, forms: entry.forms ?? [], counterparts: entry.counterparts ?? []))
     }
     return terms
 }
@@ -134,11 +144,21 @@ public func persianRomanizationVariant(_ folded: String) -> String {
 
 /// Whether a word's written form, gloss or romanization contains the folded `needle`. On a Persian course
 /// (`language` "fa") the romanization also matches common Latin spellings (persianRomanizationVariant).
-func vocabFieldsMatch(surface: String, gloss: String, romanization: String?, needle: String, language: String?) -> Bool {
-    if [surface, gloss, romanization ?? ""].contains(where: { foldForSearch($0).contains(needle) }) { return true }
-    guard language == "fa", let romanization = romanization, !romanization.isEmpty else { return false }
-    return persianRomanizationVariant(foldForSearch(romanization)).contains(persianRomanizationVariant(needle))
+func vocabFieldsMatch(
+    surface: String, gloss: String, romanization: String?, needle: String, language: String?,
+    forms: [String] = [], counterparts: [LexemeCounterpart] = []
+) -> Bool {
+    // A word's other forms and its counterparts' romanizations find it too.
+    let romanizations: [String] = ([romanization] + counterparts.map { $0.romanization }).compactMap { $0 }.filter { !$0.isEmpty }
+    let fields: [String] = [surface, gloss] + forms + romanizations
+    if fields.contains(where: { foldForSearch($0).contains(needle) }) { return true }
+    guard language == "fa" else { return false }
+    let variantNeedle = persianRomanizationVariant(needle)
+    return romanizations.contains(where: { persianRomanizationVariant(foldForSearch($0)).contains(variantNeedle) })
 }
+
+/// Verb forms an auxiliary word may be but search leaves out: their base verb is listed instead.
+private let inflectedVerbForms: Set<String> = ["conjugated", "copula", "aux"]
 
 /// `terms` whose written form, gloss or romanization contains `query`; a blank query keeps them all. On a
 /// Persian course (`language` "fa") romanizations also match common Latin spellings.
@@ -147,13 +167,16 @@ public func filterVocabTerms(_ terms: [VocabTerm], query: String, language: Stri
     if needle.isEmpty { return terms }
     return terms.filter { term in
         vocabFieldsMatch(
-            surface: term.surface, gloss: term.gloss, romanization: term.romanization, needle: needle, language: language)
+            surface: term.surface, gloss: term.gloss, romanization: term.romanization, needle: needle, language: language,
+            forms: term.forms, counterparts: term.counterparts)
     }
 }
 
 /// A vocabulary search (vocab-search-verbs): the scope's taught terms that match `query`, then every course
 /// infinitive (lexemes with `isBaseVerb`) whose written form, gloss or romanization matches, in tag order,
-/// skipping any tag already listed. A blank query returns `taught` unchanged.
+/// skipping any tag already listed, then every matching auxiliary word (taught by no exercise, a synonym like
+/// درود; ledger lexeme-auxiliary search-adds-auxiliary), leaving out conjugated, copula and aux verb forms.
+/// A blank query returns `taught` unchanged.
 public func searchVocabTerms(
     taught: [VocabTerm], query: String, lexemes: [String: LexemeIndexEntry], verbs: [String: VerbIndexEntry],
     cards: [String: CardState], starred: Set<String>, now: Date, language: String? = nil
@@ -162,14 +185,21 @@ public func searchVocabTerms(
     if needle.isEmpty { return taught }
     let matched = filterVocabTerms(taught, query: query, language: language)
     let listed = Set(matched.map { $0.tag })
-    var extraTags: [String] = []
+    var verbTags: [String] = []
+    var auxiliaryTags: [String] = []
     for tag in lexemes.keys.sorted() where !listed.contains(tag) {
-        guard let entry = lexemes[tag], isBaseVerb(entry) else { continue }
+        guard let entry = lexemes[tag] else { continue }
+        let verb = isBaseVerb(entry)
+        let auxiliary = entry.auxiliary == true && !inflectedVerbForms.contains(entry.verbForm ?? "")
+        guard verb || auxiliary else { continue }
         if vocabFieldsMatch(
             surface: parseLexemeTag(tag).surface, gloss: entry.gloss, romanization: entry.romanization,
-            needle: needle, language: language) { extraTags.append(tag) }
+            needle: needle, language: language, forms: entry.forms ?? [], counterparts: entry.counterparts ?? []) {
+            if verb { verbTags.append(tag) } else { auxiliaryTags.append(tag) }
+        }
     }
-    let extras = vocabTerms(tags: extraTags, lexemes: lexemes, cards: cards, starred: starred, now: now, verbs: verbs)
+    let extras = vocabTerms(
+        tags: verbTags + auxiliaryTags, lexemes: lexemes, cards: cards, starred: starred, now: now, verbs: verbs)
     return matched + extras
 }
 

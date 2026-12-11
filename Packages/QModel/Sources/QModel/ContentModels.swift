@@ -279,8 +279,14 @@ public struct LexemeIndexEntry: Codable, Equatable, Sendable {
     public var forms: [String]?
     public var audio: AudioMap?
     public var slowAudio: SlowAudioMap?
+    /// True when no exercise teaches the word (API_SPEC 2.4): search finds it, no unit lists it. Nil in an index published before 2026-12-11.
+    public var auxiliary: Bool?
+    /// The word in the other register (گرون for گران), for the word-forms sheet; nil when there are none.
+    public var counterparts: [LexemeCounterpart]?
 
-    public init(gloss: String, register: Register? = nil, pos: String? = nil, verbForm: String? = nil, lemma: String? = nil, romanization: String? = nil, romanizationIsAuthored: Bool, forms: [String]? = nil, audio: AudioMap? = nil, slowAudio: SlowAudioMap? = nil) {
+    public init(gloss: String, register: Register? = nil, pos: String? = nil, verbForm: String? = nil, lemma: String? = nil, romanization: String? = nil, romanizationIsAuthored: Bool, forms: [String]? = nil, audio: AudioMap? = nil, slowAudio: SlowAudioMap? = nil, auxiliary: Bool? = nil, counterparts: [LexemeCounterpart]? = nil) {
+        self.auxiliary = auxiliary
+        self.counterparts = counterparts
         self.slowAudio = slowAudio
         self.gloss = gloss
         self.register = register
@@ -291,6 +297,19 @@ public struct LexemeIndexEntry: Codable, Equatable, Sendable {
         self.romanizationIsAuthored = romanizationIsAuthored
         self.forms = forms
         self.audio = audio
+    }
+}
+
+/// A lexeme's form in the other register (API_SPEC 2.4): `register` is "spoken" or "written".
+public struct LexemeCounterpart: Codable, Equatable, Sendable {
+    public var form: String
+    public var register: String
+    public var romanization: String?
+
+    public init(form: String, register: String, romanization: String? = nil) {
+        self.form = form
+        self.register = register
+        self.romanization = romanization
     }
 }
 
@@ -371,8 +390,25 @@ public struct VerbIndexEntry: Codable, Equatable, Sendable {
     public var table: [String: [String: VerbFormCell]]
     /// The infinitive's English meaning ("to buy"); nil where the course authors none, or in older files.
     public var gloss: String?
+    /// The infinitive, prefix, stems and principal parts in Latin letters (API_SPEC 2.4): nil together where the
+    /// course authors no romanized stems, and in files published before 2026-12-11.
+    public var infinitiveRomanization: String?
+    public var prefixRomanization: String?
+    public var presentStemRomanization: String?
+    public var pastStemRomanization: String?
+    public var principalPartsRomanization: [String]?
 
-    public init(infinitive: String, prefix: String? = nil, presentStem: String, pastStem: String, principalParts: [String], table: [String: [String: VerbFormCell]], gloss: String? = nil) {
+    public init(
+        infinitive: String, prefix: String? = nil, presentStem: String, pastStem: String, principalParts: [String],
+        table: [String: [String: VerbFormCell]], gloss: String? = nil,
+        infinitiveRomanization: String? = nil, prefixRomanization: String? = nil, presentStemRomanization: String? = nil,
+        pastStemRomanization: String? = nil, principalPartsRomanization: [String]? = nil
+    ) {
+        self.infinitiveRomanization = infinitiveRomanization
+        self.prefixRomanization = prefixRomanization
+        self.presentStemRomanization = presentStemRomanization
+        self.pastStemRomanization = pastStemRomanization
+        self.principalPartsRomanization = principalPartsRomanization
         self.infinitive = infinitive
         self.prefix = prefix
         self.presentStem = presentStem

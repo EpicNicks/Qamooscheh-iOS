@@ -435,6 +435,30 @@ final class GoldenTests: XCTestCase {
         """)
         XCTAssertEqual(m["salam<interj><spoken>"]?.register, .spoken)
         XCTAssertNil(m["ketab<n>"]?.register)
+        XCTAssertNil(m["ketab<n>"]?.auxiliary)
+        XCTAssertNil(m["ketab<n>"]?.counterparts)
+    }
+
+    // Backend#182: auxiliary and counterparts on a lexeme, the part romanizations on a verb.
+    func testLexemeIndexAuxiliaryAndCounterparts() throws {
+        let m = try golden([String: LexemeIndexEntry].self, """
+        {"geran<adj>":{"gloss":"expensive","romanizationIsAuthored":true,"auxiliary":false,
+          "counterparts":[{"form":"gerun","register":"spoken","romanization":"gerūn"}]},
+         "dorud<interj>":{"gloss":"hello","romanizationIsAuthored":true,"auxiliary":true}}
+        """)
+        XCTAssertEqual(m["geran<adj>"]?.counterparts, [LexemeCounterpart(form: "gerun", register: "spoken", romanization: "gerūn")])
+        XCTAssertEqual(m["dorud<interj>"]?.auxiliary, true)
+        XCTAssertNil(m["dorud<interj>"]?.counterparts)
+    }
+
+    func testVerbIndexPartRomanizations() throws {
+        let v = try golden(VerbIndexEntry.self, """
+        {"infinitive":"kar kardan","prefix":"kar","presentStem":"kon","pastStem":"kard","principalParts":["a","b","c"],
+         "table":{},"infinitiveRomanization":"kār kardan","prefixRomanization":"kār","presentStemRomanization":"kon",
+         "pastStemRomanization":"kard","principalPartsRomanization":["kār kardan","kār kard","kār kon"]}
+        """)
+        XCTAssertEqual(v.infinitiveRomanization, "kār kardan")
+        XCTAssertEqual(v.principalPartsRomanization, ["kār kardan", "kār kard", "kār kon"])
     }
 
     func testVerbIndex() throws {
