@@ -82,6 +82,50 @@ final class VocabTermsTests: XCTestCase {
         XCTAssertEqual(filterVocabTerms(terms, query: "zzz").count, 0)
     }
 
+    // vocab-search search-romanization-variants: common Latin spellings of Persian find the course's romanization.
+    private func persianTerm(_ tag: String, _ gloss: String, _ romanization: String) -> VocabTerm {
+        VocabTerm(tag: tag, surface: tag, gloss: gloss, romanization: romanization, starred: false, strength: .new)
+    }
+
+    private func finds(_ term: VocabTerm, _ query: String, language: String? = "fa") -> Bool {
+        !filterVocabTerms([term], query: query, language: language).isEmpty
+    }
+
+    func testPersianVariantRewritesCommonLatinSpellings() {
+        XCTAssertEqual(persianRomanizationVariant("doost"), "dust")
+        XCTAssertEqual(persianRomanizationVariant("doust"), "dust")
+        XCTAssertEqual(persianRomanizationVariant("qabl"), "ghabl")
+        XCTAssertEqual(persianRomanizationVariant("xub"), "khub")
+        XCTAssertEqual(persianRomanizationVariant("ba'd"), "bad")
+    }
+
+    func testPersianCourseFindsWordsTypedTheCommonWay() {
+        let friend = persianTerm("dust", "friend", "d\u{016B}st")
+        XCTAssertTrue(finds(friend, "doost"))
+        XCTAssertTrue(finds(friend, "doust"))
+        XCTAssertTrue(finds(friend, "dust"))
+        XCTAssertTrue(finds(persianTerm("ghabl", "before", "ghabl"), "qabl"))
+        XCTAssertTrue(finds(persianTerm("haqq", "right", "haqq"), "hagh"))
+        XCTAssertTrue(finds(persianTerm("haqq", "right", "haqq"), "haqq"))
+        XCTAssertTrue(finds(persianTerm("khub", "good", "kh\u{016B}b"), "xub"))
+        XCTAssertTrue(finds(persianTerm("bad", "after", "ba'd"), "bad"))
+    }
+
+    func testPersianVariantsLeaveGlossOtherCoursesAndDoubledVowelsAlone() {
+        XCTAssertFalse(finds(persianTerm("ghaza", "food", "ghaz\u{0101}"), "fud"))
+        XCTAssertFalse(finds(persianTerm("dust", "friend", "d\u{016B}st"), "doost", language: nil))
+        XCTAssertFalse(finds(persianTerm("sayonara", "goodbye", "sayounara"), "sayunara", language: "ja"))
+        XCTAssertFalse(finds(persianTerm("salam", "hello", "sal\u{0101}m"), "salaam"))
+    }
+
+    func testSearchFindsInfinitivesByPersianVariant() {
+        let taught = vocabTerms(tags: [], lexemes: verbLexemes, cards: [:], starred: [], now: now, verbs: verbIndex)
+        let found = searchVocabTerms(
+            taught: taught, query: "xaridan", lexemes: verbLexemes, verbs: verbIndex, cards: [:], starred: [], now: now,
+            language: "fa")
+        XCTAssertEqual(found.map { $0.tag }, [kharidan])
+    }
+
     // vocab-search-verbs: a search also lists every course infinitive it matches.
     private let kharidan = "\u{062E}\u{0631}\u{06CC}\u{062F}\u{0646}<v>"
     private let kharidam = "\u{062E}\u{0631}\u{06CC}\u{062F}\u{0645}<v>"

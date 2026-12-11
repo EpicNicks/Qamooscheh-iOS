@@ -97,7 +97,8 @@ public final class SkillVocabularyModel: ObservableObject {
             tags: tags, lexemes: content.lexemes, cards: store.cards, starred: starred, now: date, verbs: content.verbs)
         return searchVocabTerms(
             taught: taught, query: query, lexemes: content.lexemes, verbs: content.verbs,
-            cards: store.cards, starred: starred, now: date)
+            cards: store.cards, starred: starred, now: date,
+            language: Languages.languageInfo(content.courseCode)?.language)
     }
 
     /// Which empty-list copy applies; a whole-course search miss also offers dictionary links.
