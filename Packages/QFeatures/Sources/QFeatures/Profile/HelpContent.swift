@@ -48,18 +48,12 @@ func toggled(_ open: Set<String>, _ id: String) -> Set<String> {
 /// The web HelpPage FAQ in the Android app's wording; device answers are rewritten for iPhone.
 let helpFaq: [FaqEntry] = [
     FaqEntry(
-        id: "tts-voice",
-        question: "Why does some audio sound different, or not play at all?",
+        id: "audio",
+        question: "Why doesn't some audio play?",
         paragraphs: [
-            "The Persian course is recorded: words, prompts and answers play real recordings. Anything that hasn't been recorded yet is read aloud by your iPhone's own text-to-speech voice instead, so that audio sounds different and depends on your iPhone.",
-            "If you hear nothing, or the play button is greyed out, your iPhone has no voice for that language:",
+            "Only real recordings play: words, prompts and answers in the course's language. When the voice you chose hasn't recorded something, another voice that has plays it instead. Something no voice has recorded yet, and English text, has no audio, so it has no play button and tapping it is silent.",
             "You can choose what plays on its own in Settings: Autoplay audio (each prompt, under Input), and Read word-bank tiles aloud and Read the answer aloud after I answer (under Keyboard). Every play button still works with these off.",
-        ],
-        bullets: [
-            "Open the iOS Settings app, then go to Accessibility \u{203A} Spoken Content \u{203A} Voices.",
-            "Choose the language (Persian or Japanese) and download a voice.",
-        ],
-        bulletsAfter: 2),
+        ]),
     FaqEntry(
         id: "word-hints",
         question: "Can I see what a word means while I'm answering?",

@@ -139,7 +139,7 @@ struct AboutContentView: View {
 /// Either screen with sample state, for snapshots (Help has three entries open).
 public struct HelpAboutShowcase: View {
     private let showAbout: Bool
-    @State private var open: Set<String> = ["tts-voice", "saved-words", "review-intensity"]
+    @State private var open: Set<String> = ["audio", "saved-words", "review-intensity"]
 
     public init(showAbout: Bool) {
         self.showAbout = showAbout

@@ -14,7 +14,7 @@ private final class WordPlayerSpy: RecordingPlaying {
     func stop() {}
 }
 
-/// A tapped story word plays its own recording, in the reader's voice or the next voice that recorded it, before speech.
+/// A tapped story word plays its own recording, in the reader's voice or the next voice that recorded it; nothing when none did.
 final class StoryWordRecordingsTests: XCTestCase {
     private let book = "../../../audio/" + String(repeating: "b", count: 64) + ".mp3"
     private let bookMaryam = "../../../audio/" + String(repeating: "m", count: 64) + ".mp3"

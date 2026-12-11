@@ -104,10 +104,4 @@ final class TypeInModelTests: XCTestCase {
         XCTAssertEqual(TypeInModel.answerDescription("", reviewing: false), "Your answer: empty")
         XCTAssertEqual(TypeInModel.answerDescription("", reviewing: true), "Your answer: nothing")
     }
-
-    func testCanSpeak() {
-        XCTAssertTrue(TypeInModel.canSpeak(hasVoice: true, hasPromptAudio: false))
-        XCTAssertTrue(TypeInModel.canSpeak(hasVoice: false, hasPromptAudio: true))
-        XCTAssertFalse(TypeInModel.canSpeak(hasVoice: false, hasPromptAudio: false))
-    }
 }

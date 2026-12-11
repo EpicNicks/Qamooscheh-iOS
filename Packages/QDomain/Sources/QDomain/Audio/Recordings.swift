@@ -29,6 +29,9 @@ public struct VoiceChoice: Equatable, Sendable {
 }
 
 public enum Recordings {
+    /// The slowed replay's speed (web SLOW_RATE): slow enough to hear each word, not so slow a recording smears.
+    public static let slowRate: Double = 0.7
+
     /// FNV-1a over UTF-16 code units, finished with murmur3's fmix32, as on the web.
     public static func voiceHash(_ text: String) -> UInt32 {
         var h: UInt32 = 0x811c9dc5

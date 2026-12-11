@@ -20,7 +20,7 @@ Paths: Android `E:/Code/Projects/Qamooscheh-Android`, Web `E:/Code/Projects/Qamo
 | Persistence | SwiftData (or GRDB if SwiftData proves flaky on CI); offline queue keyed per user |
 | Prefs / secrets | `UserDefaults` for prefs; tokens in Keychain |
 | Background | `BGTaskScheduler` (queue flush, prefetch); `UNUserNotificationCenter` local reminders |
-| TTS | `AVSpeechSynthesizer` |
+| Audio | Course recordings only (`AVAudioPlayer`); no text-to-speech |
 | Google sign-in | `GoogleSignIn-iOS` SDK, same web client ID as `serverClientId` |
 | Widgets / shortcuts | WidgetKit, App Intents (post-parity) |
 | Tests | XCTest / Swift Testing in packages; `swift-snapshot-testing` for UI on a pinned simulator, PNGs uploaded as CI artifacts |

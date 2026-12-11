@@ -18,51 +18,36 @@ private final class RecordingSpy: RecordingPlaying {
     func stop() {}
 }
 
-private final class SynthSpy: SpeechSynthesizing {
-    private(set) var spoken: [String] = []
-    func installedVoiceLanguages() -> [String] { ["fa-IR"] }
-    var isSpeaking: Bool { false }
-    func speak(text: String, voiceLanguage: String, rate: Double, onEnd: @escaping () -> Void) {
-        spoken.append(text)
-        onEnd()
-    }
-    func stop() {}
-}
-
-/// Offline listening: a listening exercise plays only recordings from the on-disk store (Backend#44), never speech and never a stream.
+/// Offline listening: a listening exercise plays only recordings from the on-disk store (Backend#44), never a stream.
 final class ListeningOfflineTests: XCTestCase {
     private let take = "../../../audio/" + String(repeating: "a", count: 64) + ".mp3"
 
-    private func session(player: RecordingSpy, synth: SynthSpy) -> LessonSession {
+    private func session(player: RecordingSpy) -> LessonSession {
         let exercise = ExerciseArtifact(type: .listenType, scriptMode: .native, prompt: "p", answer: ["a"], tags: ["a"], promptAudio: ["v": [take]])
         let instance = ExerciseInstance(key: "u/s/0", unitKey: "u", skillKey: "s", ordinal: 0, exercise: exercise, renderType: .listenType)
         let setup = LessonSetup(courseCode: "fa", courseVersion: 4, instances: [instance])
-        let deps = LessonDependencies(submit: { _ in LessonSubmitResult.queued }, speech: SpeechService(synthesizer: synth), recordings: player)
+        let deps = LessonDependencies(submit: { _ in LessonSubmitResult.queued }, recordings: player)
         return LessonSession(setup: setup, dependencies: deps)
     }
 
-    func testAnOnDiskTakePlaysFromTheStoreAndSpeechStaysQuiet() {
+    func testAnOnDiskTakePlaysFromTheStore() {
         let player = RecordingSpy()
-        let synth = SynthSpy()
-        let lesson = session(player: player, synth: synth)
+        let lesson = session(player: player)
         lesson.playListening(slow: false)
         XCTAssertEqual(player.keys.count, 1)
         let key = player.keys.first?.first ?? ""
         XCTAssertTrue(key.hasPrefix("audio/"), "a store key, not a URL: \(key)")
         XCTAssertFalse(key.contains("://"))
         XCTAssertFalse(lesson.listenFailed)
-        XCTAssertTrue(synth.spoken.isEmpty)
     }
 
-    func testATakeThatCannotBeLoadedFailsFreeAndDoesNotSpeakOrHang() {
+    func testATakeThatCannotBeLoadedFailsFreeAndDoesNotHang() {
         let player = RecordingSpy()
         player.end = .failed
-        let synth = SynthSpy()
-        let lesson = session(player: player, synth: synth)
+        let lesson = session(player: player)
         lesson.playListening(slow: false)
         XCTAssertTrue(lesson.listenFailed, "the learner sees it failed")
         XCTAssertFalse(lesson.listenPlaying, "nothing is left waiting")
-        XCTAssertTrue(synth.spoken.isEmpty, "a listening exercise never falls back to speech")
         lesson.playListening(slow: false)
         XCTAssertEqual(player.keys.count, 2, "a failed play costs nothing, so it can be retried")
     }
@@ -75,7 +60,7 @@ final class ListeningOfflineTests: XCTestCase {
         let exercise = ExerciseArtifact(type: .listenType, scriptMode: .native, prompt: "p", answer: ["a"], tags: ["a"], promptAudio: ["v": [take]], promptSlowAudio: slowAudio)
         let instance = ExerciseInstance(key: "u/s/0", unitKey: "u", skillKey: "s", ordinal: 0, exercise: exercise, renderType: .listenType)
         let setup = LessonSetup(courseCode: "fa", courseVersion: 4, instances: [instance])
-        let deps = LessonDependencies(submit: { _ in LessonSubmitResult.queued }, speech: SpeechService(synthesizer: SynthSpy()), recordings: player)
+        let deps = LessonDependencies(submit: { _ in LessonSubmitResult.queued }, recordings: player)
         return LessonSession(setup: setup, dependencies: deps)
     }
 
@@ -93,7 +78,7 @@ final class ListeningOfflineTests: XCTestCase {
         let player = RecordingSpy()
         let lesson = slowSession(player: player, slowAudio: ["other": slowTake])
         lesson.playListening(slow: true)
-        XCTAssertEqual(player.rates, [SpeechService.slowRate])
+        XCTAssertEqual(player.rates, [Recordings.slowRate])
         XCTAssertTrue(player.keys[0].first?.contains(String(repeating: "a", count: 64)) ?? false)
     }
 
@@ -102,7 +87,7 @@ final class ListeningOfflineTests: XCTestCase {
         player.ends = [.failed, .completed]
         let lesson = slowSession(player: player, slowAudio: ["v": slowTake])
         lesson.playListening(slow: true)
-        XCTAssertEqual(player.rates, [1, SpeechService.slowRate])
+        XCTAssertEqual(player.rates, [1, Recordings.slowRate])
         XCTAssertFalse(lesson.listenFailed)
         XCTAssertEqual(lesson.engine.state.current?.plays, 1, "charged once, for the take that finished")
     }

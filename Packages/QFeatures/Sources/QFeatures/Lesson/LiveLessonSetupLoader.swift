@@ -74,6 +74,7 @@ public struct LiveLessonSetupLoader: LessonSetupLoading {
     private let content: LessonContentSource
     private let fallback: LessonSetupLoading
     private let roughSpots: RoughSpotsSource?
+    private let audio: @Sendable (CourseRef) async -> LessonAudio
 
     public init(
         course: @escaping @Sendable () async throws -> CourseRef?,
@@ -82,7 +83,8 @@ public struct LiveLessonSetupLoader: LessonSetupLoading {
         plan: @escaping @Sendable (String, String) async throws -> CheckpointPlanResponse,
         content: LessonContentSource,
         fallback: LessonSetupLoading = UnwiredLessonSetupLoader(),
-        roughSpots: RoughSpotsSource? = nil
+        roughSpots: RoughSpotsSource? = nil,
+        audio: @escaping @Sendable (CourseRef) async -> LessonAudio = { _ in .none }
     ) {
         self.course = course
         self.userId = userId
@@ -91,6 +93,7 @@ public struct LiveLessonSetupLoader: LessonSetupLoading {
         self.content = content
         self.fallback = fallback
         self.roughSpots = roughSpots
+        self.audio = audio
     }
 
     /// The production loader: course files and the card mirror under Application Support/content (where the downloader and the submit pipeline keep them).
@@ -98,7 +101,8 @@ public struct LiveLessonSetupLoader: LessonSetupLoading {
         baseURL: URL,
         clientHeader: String,
         store: SessionStore,
-        pinnedCourse: @escaping @Sendable () async throws -> CourseRef?
+        pinnedCourse: @escaping @Sendable () async throws -> CourseRef?,
+        preferredVoice: @escaping @Sendable (_ courseCode: String) async -> String? = { _ in nil }
     ) -> LiveLessonSetupLoader {
         let client = ApiClient(baseURL: baseURL, clientHeader: clientHeader, store: store)
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -106,13 +110,21 @@ public struct LiveLessonSetupLoader: LessonSetupLoading {
         let files = FileContentStore(root: support.appendingPathComponent("content", isDirectory: true))
         let cardStore = CardStateStore(store: files)
         let checkpoints = CheckpointRepository(client: client)
+        let reader = CourseContentReader(store: files)
         return LiveLessonSetupLoader(
             course: pinnedCourse,
             userId: { await store.load()?.userId },
             cards: { id in await cardStore.all(userId: id) },
             plan: { unitKey, skillKey in try await checkpoints.plan(unitKey: unitKey, skillKey: skillKey) },
-            content: LessonContentSource.reader(CourseContentReader(store: files)),
-            roughSpots: LiveRoughSpotsSource(repository: RoughSpotsRepository(client: client))
+            content: LessonContentSource.reader(reader),
+            roughSpots: LiveRoughSpotsSource(repository: RoughSpotsRepository(client: client)),
+            audio: { found in
+                let index = try? reader.audioIndex(found)
+                let lexemes = (try? reader.lexemeIndex(found)) ?? [:]
+                return LessonAudio(
+                    lexemes: lexemes, voices: index?.voices.map { $0.id } ?? [],
+                    preferredVoice: await preferredVoice(found.code), speakers: index?.speakers ?? [])
+            }
         )
     }
 
@@ -139,6 +151,12 @@ public struct LiveLessonSetupLoader: LessonSetupLoading {
     }
 
     public func serverPrefs() async -> LessonServerPrefs { await fallback.serverPrefs() }
+
+    /// The pinned course's lexemes and voice order, when it is the lesson's course.
+    public func lessonAudio(courseCode: String) async -> LessonAudio {
+        guard let found = try? await course(), found.code == courseCode else { return .none }
+        return await audio(found)
+    }
     public func saveScriptMode(_ mode: ScriptMode) async { await fallback.saveScriptMode(mode) }
 
     private func cardsForUser() async -> [String: CardState] {
