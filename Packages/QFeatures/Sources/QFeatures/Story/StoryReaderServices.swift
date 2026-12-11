@@ -42,6 +42,8 @@ public struct StoryReaderServices: @unchecked Sendable {
     }
 
     /// Production wiring: the chapter from the pinned course on disk, takes chosen by the learner's voice, clips from the content store.
+    /// A tapped word plays its own recording (the learner's voice, else the next of the course's voices that recorded it)
+    /// and falls back to text-to-speech only when no voice has one or none will load.
     public static func live(
         reader: CourseContentReader,
         course: @escaping @Sendable () async throws -> CourseRef?,
@@ -50,6 +52,13 @@ public struct StoryReaderServices: @unchecked Sendable {
         speech: SpeechService? = nil,
         submitter: StoryReaderCompletionSubmitting = RecordingStoryReaderCompletionSubmitter()
     ) -> StoryReaderServices {
+        let words = StoryWordRecordings(makePlayer: {
+            #if canImport(AVFoundation)
+            return StoreRecordingPlayer(read: { key in try? files.read(key) })
+            #else
+            return nil
+            #endif
+        })
         return StoryReaderServices(
             load: { unitKey, skillKey in
                 guard let found = try? await course(),
@@ -57,9 +66,13 @@ public struct StoryReaderServices: @unchecked Sendable {
                 let audio = try? reader.audioIndex(found)
                 let lexemes = (try? reader.lexemeIndex(found)) ?? [:]
                 let voice = await preferredVoice(found.code)
+                let voices = audio?.voices.map { $0.id } ?? []
                 let lines = StoryReaderLines.lines(
                     skill.exercises, courseCode: found.code, preferredVoice: voice,
-                    defaultVoice: audio?.voices.first?.id, speakers: audio?.speakers ?? [])
+                    defaultVoice: voices.first, speakers: audio?.speakers ?? [], voices: voices)
+                words.remember(
+                    courseCode: found.code, version: found.version, lexemes: lexemes,
+                    choice: VoiceChoice(preferredVoice: voice, defaultVoice: voices.first, fallbackVoices: voices))
                 return StoryReaderContent(
                     title: skill.title, courseCode: found.code, courseVersion: found.version, lines: lines, lexemes: lexemes)
             },
@@ -73,9 +86,60 @@ public struct StoryReaderServices: @unchecked Sendable {
             },
             submitter: submitter,
             speakWord: { code, text in
-                guard let speech = speech, let tag = LessonScreenLogic.speechTag(courseCode: code, text: text) else { return }
-                _ = speech.speak(text, languageTag: tag, rate: 1)
+                let say = {
+                    guard let speech = speech, let tag = LessonScreenLogic.speechTag(courseCode: code, text: text) else { return }
+                    _ = speech.speak(text, languageTag: tag, rate: 1)
+                }
+                words.play(courseCode: code, text: text) { played in if !played { say() } }
             })
+    }
+}
+
+/// What a tapped story word plays: its own recordings, found by spelling in the chapter's lexemes, in the reader's voice
+/// order (Recordings.wordRecordings). Remembers the last chapter loaded, as the reader shows one chapter at a time.
+public final class StoryWordRecordings: @unchecked Sendable {
+    private let lock = NSLock()
+    private let makePlayer: () -> RecordingPlaying?
+    private var player: RecordingPlaying?
+    private var courseCode = ""
+    private var version = 0
+    private var lexemes: [String: LexemeIndexEntry] = [:]
+    private var choice = VoiceChoice(preferredVoice: nil, defaultVoice: nil)
+
+    public init(makePlayer: @escaping () -> RecordingPlaying?) {
+        self.makePlayer = makePlayer
+    }
+
+    public func remember(courseCode: String, version: Int, lexemes: [String: LexemeIndexEntry], choice: VoiceChoice) {
+        lock.lock()
+        defer { lock.unlock() }
+        self.courseCode = courseCode
+        self.version = version
+        self.lexemes = lexemes
+        self.choice = choice
+    }
+
+    /// The store keys of `text`'s takes, best first; empty when no voice recorded it (or it is another course's word).
+    public func keys(courseCode: String, text: String) -> [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        guard courseCode == self.courseCode else { return [] }
+        return Recordings.wordRecordings(text: text, exerciseTags: [], lexemeIndex: lexemes, choice: choice)
+            .compactMap { RecordingKeys.storeKey(courseCode: courseCode, version: version, path: $0) }
+    }
+
+    /// Plays the first of the word's takes the store holds; `done(false)` when there is none, or none would load.
+    public func play(courseCode: String, text: String, done: @escaping (Bool) -> Void) {
+        let keys = keys(courseCode: courseCode, text: text)
+        lock.lock()
+        if player == nil { player = makePlayer() }
+        let current = player
+        lock.unlock()
+        guard !keys.isEmpty, let current = current else {
+            done(false)
+            return
+        }
+        current.play(keys: keys, rate: 1) { end in done(end != .failed) }
     }
 }
 

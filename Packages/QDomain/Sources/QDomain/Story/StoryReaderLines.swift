@@ -48,13 +48,16 @@ public enum StoryReaderLines {
             audio: variantAudio(exercise, index: shown.index), tags: exercise.tags, speaker: exercise.speaker, clip: nil)
     }
 
-    /// The chapter's lines in authored order, each with the take its voice rules pick (the speaker's voices first, as the lesson player does).
+    /// The chapter's lines in authored order, each with the take its voice rules pick (the speaker's voices first, as the
+    /// lesson player does). `voices` is audio.json's voice list: a line the chosen voice didn't record plays in the first of
+    /// them that did.
     public static func lines(
         _ exercises: [ExerciseArtifact],
         courseCode: String?,
         preferredVoice: String?,
         defaultVoice: String?,
-        speakers: [AudioSpeakerEntry] = []
+        speakers: [AudioSpeakerEntry] = [],
+        voices: [String] = []
     ) -> [StoryReaderLine] {
         var out: [StoryReaderLine] = []
         for (index, exercise) in exercises.enumerated() {
@@ -63,7 +66,8 @@ public enum StoryReaderLines {
             if let speaker = found.speaker, let entry = speakers.first(where: { $0.id == speaker }) {
                 speakerVoices = entry.voices
             }
-            let choice = VoiceChoice(preferredVoice: preferredVoice, defaultVoice: defaultVoice, speakerVoices: speakerVoices)
+            let choice = VoiceChoice(
+                preferredVoice: preferredVoice, defaultVoice: defaultVoice, speakerVoices: speakerVoices, fallbackVoices: voices)
             found.clip = Recordings.pickRecording(found.audio, choice: choice)
             out.append(found)
         }
