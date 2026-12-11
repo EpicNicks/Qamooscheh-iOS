@@ -102,20 +102,6 @@ final class VerbFormsModelTests: XCTestCase {
         XCTAssertTrue(present.showsSpoken)
         XCTAssertFalse(VerbFormsTable(entry: VerbFormsSample.entry, requestedTense: "simplePast", negative: false, vowelMarks: true).showsSpoken)
     }
-}
-
-@MainActor
-final class VocabularyVowelMarksTests: XCTestCase {
-    func testLoadsTheLessonSettingAndDefaultsOn() async {
-        let store = VocabularyStore(source: nil)
-        let plain = SkillVocabularyModel(store: store, unitKey: "u1", skillKey: nil)
-        await plain.loadVowelMarks()
-        XCTAssertTrue(plain.vowelMarks)
-        let off = SkillVocabularyModel(store: store, unitKey: "u1", skillKey: nil, vowelMarks: { false })
-        XCTAssertTrue(off.vowelMarks)
-        await off.loadVowelMarks()
-        XCTAssertFalse(off.vowelMarks)
-    }
 
     // Backend#182: the infinitive, principal parts and stems carry their romanizations, shown above each.
     func testPartsCarryTheirRomanizations() {
@@ -133,5 +119,19 @@ final class VocabularyVowelMarksTests: XCTestCase {
         let bare = VerbFormsTable(entry: entry(), requestedTense: nil, negative: false, vowelMarks: true)
         XCTAssertNil(bare.infinitiveRomanization)
         XCTAssertEqual(bare.principalPartsRomanization, [nil, nil])
+    }
+}
+
+@MainActor
+final class VocabularyVowelMarksTests: XCTestCase {
+    func testLoadsTheLessonSettingAndDefaultsOn() async {
+        let store = VocabularyStore(source: nil)
+        let plain = SkillVocabularyModel(store: store, unitKey: "u1", skillKey: nil)
+        await plain.loadVowelMarks()
+        XCTAssertTrue(plain.vowelMarks)
+        let off = SkillVocabularyModel(store: store, unitKey: "u1", skillKey: nil, vowelMarks: { false })
+        XCTAssertTrue(off.vowelMarks)
+        await off.loadVowelMarks()
+        XCTAssertFalse(off.vowelMarks)
     }
 }

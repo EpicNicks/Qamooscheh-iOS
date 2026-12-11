@@ -444,7 +444,7 @@ final class GoldenTests: XCTestCase {
         let m = try golden([String: LexemeIndexEntry].self, """
         {"geran<adj>":{"gloss":"expensive","romanizationIsAuthored":true,"auxiliary":false,
           "counterparts":[{"form":"gerun","register":"spoken","romanization":"gerūn"}]},
-         "dorud<interj>":{"gloss":"hello","romanizationIsAuthored":true,"auxiliary":true,"counterparts":null}}
+         "dorud<interj>":{"gloss":"hello","romanizationIsAuthored":true,"auxiliary":true}}
         """)
         XCTAssertEqual(m["geran<adj>"]?.counterparts, [LexemeCounterpart(form: "gerun", register: "spoken", romanization: "gerūn")])
         XCTAssertEqual(m["dorud<interj>"]?.auxiliary, true)
