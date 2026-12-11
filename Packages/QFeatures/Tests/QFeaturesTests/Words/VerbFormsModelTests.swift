@@ -116,4 +116,22 @@ final class VocabularyVowelMarksTests: XCTestCase {
         await off.loadVowelMarks()
         XCTAssertFalse(off.vowelMarks)
     }
+
+    // Backend#182: the infinitive, principal parts and stems carry their romanizations, shown above each.
+    func testPartsCarryTheirRomanizations() {
+        var romanized = entry()
+        romanized.infinitiveRomanization = "kharīdan"
+        romanized.principalPartsRomanization = ["kharīdan", "kharīd"]
+        romanized.pastStemRomanization = "kharīd"
+        romanized.presentStemRomanization = "khar"
+        let table = VerbFormsTable(entry: romanized, requestedTense: nil, negative: false, vowelMarks: true)
+        XCTAssertEqual(table.infinitiveRomanization, "kharīdan")
+        XCTAssertEqual(table.principalPartsRomanization, ["kharīdan", "kharīd"])
+        XCTAssertEqual(table.stems.map { $0.label }, ["Past stem", "Present stem"])
+        XCTAssertEqual(table.stems.map { $0.romanization }, ["kharīd", "khar"])
+
+        let bare = VerbFormsTable(entry: entry(), requestedTense: nil, negative: false, vowelMarks: true)
+        XCTAssertNil(bare.infinitiveRomanization)
+        XCTAssertEqual(bare.principalPartsRomanization, [nil, nil])
+    }
 }
