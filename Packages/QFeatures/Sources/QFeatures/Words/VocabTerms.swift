@@ -120,12 +120,34 @@ public func foldForSearch(_ text: String) -> String {
     return composed.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
 }
 
-/// `terms` whose written form, gloss or romanization contains `query`; a blank query keeps them all.
-public func filterVocabTerms(_ terms: [VocabTerm], query: String) -> [VocabTerm] {
+/// Rewrites folded Latin text so common ways of spelling Persian in Latin letters meet the course's scheme
+/// (web persianRomanizationVariant, Android persianRomanizationVariant; ledger vocab-search
+/// search-romanization-variants): apostrophes are dropped, oo and ou become u, q becomes gh and x becomes kh,
+/// so "doost" finds "dūst". Applied to a copy of the query and of each romanization only, never to the search box.
+public func persianRomanizationVariant(_ folded: String) -> String {
+    return folded
+        .replacingOccurrences(of: "['\u{2019}\u{02BC}\u{02BF}]", with: "", options: .regularExpression)
+        .replacingOccurrences(of: "o[ou]", with: "u", options: .regularExpression)
+        .replacingOccurrences(of: "q", with: "gh")
+        .replacingOccurrences(of: "x", with: "kh")
+}
+
+/// Whether a word's written form, gloss or romanization contains the folded `needle`. On a Persian course
+/// (`language` "fa") the romanization also matches common Latin spellings (persianRomanizationVariant).
+func vocabFieldsMatch(surface: String, gloss: String, romanization: String?, needle: String, language: String?) -> Bool {
+    if [surface, gloss, romanization ?? ""].contains(where: { foldForSearch($0).contains(needle) }) { return true }
+    guard language == "fa", let romanization = romanization, !romanization.isEmpty else { return false }
+    return persianRomanizationVariant(foldForSearch(romanization)).contains(persianRomanizationVariant(needle))
+}
+
+/// `terms` whose written form, gloss or romanization contains `query`; a blank query keeps them all. On a
+/// Persian course (`language` "fa") romanizations also match common Latin spellings.
+public func filterVocabTerms(_ terms: [VocabTerm], query: String, language: String? = nil) -> [VocabTerm] {
     let needle = foldForSearch(query)
     if needle.isEmpty { return terms }
     return terms.filter { term in
-        [term.surface, term.gloss, term.romanization ?? ""].contains { foldForSearch($0).contains(needle) }
+        vocabFieldsMatch(
+            surface: term.surface, gloss: term.gloss, romanization: term.romanization, needle: needle, language: language)
     }
 }
 
@@ -134,17 +156,18 @@ public func filterVocabTerms(_ terms: [VocabTerm], query: String) -> [VocabTerm]
 /// skipping any tag already listed. A blank query returns `taught` unchanged.
 public func searchVocabTerms(
     taught: [VocabTerm], query: String, lexemes: [String: LexemeIndexEntry], verbs: [String: VerbIndexEntry],
-    cards: [String: CardState], starred: Set<String>, now: Date
+    cards: [String: CardState], starred: Set<String>, now: Date, language: String? = nil
 ) -> [VocabTerm] {
     let needle = foldForSearch(query)
     if needle.isEmpty { return taught }
-    let matched = filterVocabTerms(taught, query: query)
+    let matched = filterVocabTerms(taught, query: query, language: language)
     let listed = Set(matched.map { $0.tag })
     var extraTags: [String] = []
     for tag in lexemes.keys.sorted() where !listed.contains(tag) {
         guard let entry = lexemes[tag], isBaseVerb(entry) else { continue }
-        let fields = [parseLexemeTag(tag).surface, entry.gloss, entry.romanization ?? ""]
-        if fields.contains(where: { foldForSearch($0).contains(needle) }) { extraTags.append(tag) }
+        if vocabFieldsMatch(
+            surface: parseLexemeTag(tag).surface, gloss: entry.gloss, romanization: entry.romanization,
+            needle: needle, language: language) { extraTags.append(tag) }
     }
     let extras = vocabTerms(tags: extraTags, lexemes: lexemes, cards: cards, starred: starred, now: now, verbs: verbs)
     return matched + extras
