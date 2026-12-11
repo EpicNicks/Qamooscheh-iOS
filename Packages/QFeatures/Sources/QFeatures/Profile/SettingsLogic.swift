@@ -150,45 +150,46 @@ public protocol StreakService: Sendable {
 public struct SettingsVoice: Equatable, Sendable {
     public let id: String
     public let label: String
-    /// A short phrase the Play button speaks; nil hides the button (Android hides it without a sample).
+    /// The word the voice's sample says; nil hides the button (Android hides it without a sample).
     public let sampleText: String?
-    /// BCP-47 tag of the sample's language, e.g. "fa-IR".
-    public let sampleLanguage: String?
+    /// The content-store key of that voice's own recording of the word, which the Play button plays.
+    public let sampleKey: String?
 
-    public init(id: String, label: String, sampleText: String? = nil, sampleLanguage: String? = nil) {
+    public init(id: String, label: String, sampleText: String? = nil, sampleKey: String? = nil) {
         self.id = id
         self.label = label
         self.sampleText = sampleText
-        self.sampleLanguage = sampleLanguage
+        self.sampleKey = sampleKey
     }
 
     public var canPreview: Bool {
-        guard let text = sampleText, let language = sampleLanguage else { return false }
-        return !text.isEmpty && !language.isEmpty
+        guard let key = sampleKey else { return false }
+        return !key.isEmpty
     }
 }
 
-/// Plays a voice sample. Backed by SpeechService in the app; a stub in tests.
+/// Plays a voice's recorded sample. A recording player in the app; a stub in tests. There is no text-to-speech.
 public protocol VoicePreviewing: AnyObject {
-    /// Speaks `text` in `languageTag`; false when the device has no voice for it.
-    func preview(text: String, languageTag: String) -> Bool
+    /// Plays the recording at store key `key`; false when it can't be played.
+    func preview(key: String) -> Bool
     func stop()
 }
 
-/// SpeechService behind VoicePreviewing.
-public final class SpeechVoicePreviewer: VoicePreviewing {
-    private let speech: SpeechService
+/// A recording player behind VoicePreviewing.
+public final class RecordingVoicePreviewer: VoicePreviewing {
+    private let player: RecordingPlaying
 
-    public init(speech: SpeechService) {
-        self.speech = speech
+    public init(player: RecordingPlaying) {
+        self.player = player
     }
 
-    public func preview(text: String, languageTag: String) -> Bool {
-        return speech.speak(text, languageTag: languageTag)
+    public func preview(key: String) -> Bool {
+        player.play(keys: [key], rate: 1) { _ in }
+        return true
     }
 
     public func stop() {
-        speech.stop()
+        player.stop()
     }
 }
 

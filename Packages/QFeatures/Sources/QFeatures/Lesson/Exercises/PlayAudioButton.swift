@@ -32,7 +32,7 @@ struct RoundAudioButton<Content: View>: View {
     }
 }
 
-/// Plays the prompt aloud (web PlayAudioButton): the big speaker, or with `slow` the smaller turtle that replays at SpeechService.slowRate.
+/// Plays the prompt's recording (web PlayAudioButton): the big speaker, or with `slow` the smaller turtle that replays at Recordings.slowRate.
 public struct PlayAudioButton: View {
     private let slow: Bool
     private let palette: AppPalette?
@@ -61,63 +61,31 @@ public struct PlayAudioButton: View {
     }
 }
 
-/// Stands in for the play button when the device has no voice for the language and the exercise has no recording (web NoVoiceButton): grey, and tapping it points the learner at installing one.
-public struct NoVoiceButton: View {
-    private let palette: AppPalette?
-    private let action: () -> Void
-    @Environment(\.colorScheme) private var colorScheme
-
-    public init(palette: AppPalette? = nil, action: @escaping () -> Void) {
-        self.palette = palette
-        self.action = action
-    }
-
-    public var body: some View {
-        let p = palette ?? (colorScheme == .dark ? AppPalette.dark : AppPalette.light)
-        RoundAudioButton(size: 48, fill: Color(argb: p.locked), label: TypeInModel.noVoiceLabel, action: action) {
-            Image(systemName: "speaker.slash.fill")
-                .font(.system(size: 22, weight: .semibold))
-                .foregroundColor(.white)
-        }
-    }
-}
-
-/// The audio row above a native-script prompt: play and play-slowly, or the no-voice button when neither a voice nor a recording exists. Voice availability comes from `speech`.
+/// The audio row above a native-script prompt: play and play-slowly, only when the prompt has a recording (there is no
+/// text-to-speech, so an unrecorded prompt shows no buttons).
 public struct PromptAudioControls: View {
-    private let speech: SpeechService
-    private let languageTag: String
     private let hasRecording: Bool
     private let palette: AppPalette?
     private let onPlay: () -> Void
     private let onPlaySlow: () -> Void
-    private let onInstallVoice: () -> Void
 
     public init(
-        speech: SpeechService,
-        languageTag: String,
         hasRecording: Bool,
         palette: AppPalette? = nil,
         onPlay: @escaping () -> Void,
-        onPlaySlow: @escaping () -> Void,
-        onInstallVoice: @escaping () -> Void
+        onPlaySlow: @escaping () -> Void
     ) {
-        self.speech = speech
-        self.languageTag = languageTag
         self.hasRecording = hasRecording
         self.palette = palette
         self.onPlay = onPlay
         self.onPlaySlow = onPlaySlow
-        self.onInstallVoice = onInstallVoice
     }
 
     public var body: some View {
-        let canSpeak = TypeInModel.canSpeak(hasVoice: speech.hasVoice(languageTag), hasPromptAudio: hasRecording)
         HStack(spacing: Spacing.standard.s2) {
-            if canSpeak {
+            if hasRecording {
                 PlayAudioButton(palette: palette, action: onPlay)
                 PlayAudioButton(slow: true, palette: palette, action: onPlaySlow)
-            } else {
-                NoVoiceButton(palette: palette, action: onInstallVoice)
             }
         }
     }

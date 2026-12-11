@@ -65,7 +65,7 @@ private final class EnvStopSpy: VoicePreviewing, @unchecked Sendable {
     private let lock = NSLock()
     private var count = 0
     var stops: Int { lock.lock(); defer { lock.unlock() }; return count }
-    func preview(text: String, languageTag: String) -> Bool { true }
+    func preview(key: String) -> Bool { true }
     func stop() { lock.lock(); count += 1; lock.unlock() }
 }
 
@@ -276,7 +276,7 @@ final class AppEnvironmentTests: XCTestCase {
         XCTAssertEqual(voices.map { $0.id }, ["setareh", "hooman"])
         XCTAssertEqual(voices[0].label, "Setareh (default)")
         XCTAssertEqual(voices[0].sampleText, "salaam")
-        XCTAssertEqual(voices[0].sampleLanguage, Languages.languageInfo("fa")?.speechTag)
+        XCTAssertEqual(voices[0].sampleKey, RecordingKeys.storeKey(courseCode: "fa", version: 3, path: "audio/a.mp3"))
         XCTAssertTrue(voices[0].canPreview)
         XCTAssertEqual(voices[1].label, "Hooman \u{2014} no recordings yet")
         XCTAssertFalse(voices[1].canPreview)

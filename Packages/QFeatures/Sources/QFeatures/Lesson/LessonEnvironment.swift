@@ -124,10 +124,13 @@ public protocol LessonSetupLoading: Sendable {
     func remixCloze(for route: LessonRoute) async throws -> RemixClozePool?
     func serverPrefs() async -> LessonServerPrefs
     func saveScriptMode(_ mode: ScriptMode) async
+    /// Which recordings a lesson in `courseCode` plays: its lexemes and voice order. `.none` when unknown.
+    func lessonAudio(courseCode: String) async -> LessonAudio
 }
 
 public extension LessonSetupLoading {
     func remixCloze(for route: LessonRoute) async throws -> RemixClozePool? { return nil }
+    func lessonAudio(courseCode: String) async -> LessonAudio { return .none }
 }
 
 /// The exercises of a remix's lessons and the words its fill-in-the-blank cards are cut from, due words first (`remixClozeTags`).
@@ -176,14 +179,12 @@ public struct LessonEnvironment {
     /// PLACEHOLDER until M1 decides the grader runtime (JavaScriptCore vs a hidden WKWebView over the shared grader build): nil grades nothing, so answers are "checked when you sync".
     public var grader: Grader?
     public var gradingOnDevice: Bool
-    public var speech: SpeechService?
-    /// Plays listening exercises' recordings; nil leaves their play buttons doing nothing.
+    /// Plays the lessons' recordings; nil leaves their play buttons doing nothing. There is no text-to-speech.
     public var recordings: RecordingPlaying?
     public var courseHints: [String: WordHint]
     public var onFeedback: (FeedbackEvent) -> Void
     /// Sounds and haptics for feedback events; nil plays none.
     public var effects: FeedbackEffects?
-    public var onInstallVoice: () -> Void
     /// Sends a learner's exercise report; nil hides "Report".
     public var sendReport: ((SubmitExerciseReportRequest) async throws -> Void)?
     /// Dismisses rejections a lesson's end screen has shown (user, submission ids).
@@ -202,12 +203,10 @@ public struct LessonEnvironment {
         loadExtras: @escaping @Sendable () async -> LessonResultsExtras = { LessonResultsExtras.none },
         grader: Grader? = PlaceholderGraderSource.grader,
         gradingOnDevice: Bool = PlaceholderGraderSource.gradingOnDevice,
-        speech: SpeechService? = nil,
         recordings: RecordingPlaying? = nil,
         courseHints: [String: WordHint] = emptyHintMap,
         onFeedback: @escaping (FeedbackEvent) -> Void = { _ in },
         effects: FeedbackEffects? = nil,
-        onInstallVoice: @escaping () -> Void = {},
         sendReport: ((SubmitExerciseReportRequest) async throws -> Void)? = nil,
         dismissRejections: @escaping @Sendable (String, [String]) async -> Void = { _, _ in },
         rejections: RejectionSource? = nil
@@ -224,12 +223,10 @@ public struct LessonEnvironment {
         self.loadExtras = loadExtras
         self.grader = grader
         self.gradingOnDevice = gradingOnDevice
-        self.speech = speech
         self.recordings = recordings
         self.courseHints = courseHints
         self.onFeedback = onFeedback
         self.effects = effects
-        self.onInstallVoice = onInstallVoice
         self.sendReport = sendReport
     }
 
@@ -239,10 +236,8 @@ public struct LessonEnvironment {
         clientHeader: String,
         store: SessionStore,
         loader: LessonSetupLoading = UnwiredLessonSetupLoader(),
-        speech: SpeechService? = nil,
         onFeedback: @escaping (FeedbackEvent) -> Void = { _ in },
         effects: FeedbackEffects? = .shared,
-        onInstallVoice: @escaping () -> Void = {},
         onCheckpointSubmitted: @escaping @Sendable (CheckpointSubmitResponse) async -> Void = { _ in }
     ) -> LessonEnvironment {
         let client = ApiClient(baseURL: baseURL, clientHeader: clientHeader, store: store)
@@ -289,11 +284,9 @@ public struct LessonEnvironment {
                 return response
             },
             draftDirectory: support.appendingPathComponent("lesson-drafts", isDirectory: true),
-            speech: speech,
             recordings: recordingPlayer,
             onFeedback: onFeedback,
             effects: effects,
-            onInstallVoice: onInstallVoice,
             sendReport: { request in _ = try await reports.submit(request) },
             dismissRejections: { userId, ids in try? await queue.dismissRejected(userId: userId, submissionIds: ids) },
             rejections: QueueRejectionSource(queue: queue, userId: { await store.load()?.userId })
@@ -325,6 +318,7 @@ public struct LessonEnvironment {
         if route.checkpointSummary != nil { setup.checkpointSummary = route.checkpointSummary }
         let prefs = prefsStore.current(userId: id)
         let server = await loader.serverPrefs()
+        let audio = await loader.lessonAudio(courseCode: setup.courseCode)
         let store = prefsStore
         let dismiss = dismissRejections
         let loader = self.loader
@@ -365,13 +359,12 @@ public struct LessonEnvironment {
             loadExtras: loadExtras,
             savePrefs: { next in _ = store.update(userId: id) { $0 = next } },
             saveScriptMode: { mode in Task { await loader.saveScriptMode(mode) } },
-            speech: speech,
             courseHints: courseHints,
             onFeedback: onFeedback,
             effects: effects,
-            onInstallVoice: onInstallVoice,
             sendReport: sendReport,
             recordings: recordings,
+            audio: audio,
             submitCheckpoint: checkpointSend,
             onRejectionShown: { ids in Task { await dismiss(id, ids) } },
             checkpointDraft: checkpointDraft

@@ -205,10 +205,10 @@ public final class SettingsModel: ObservableObject {
 
     /// Plays a voice's sample so the learner can hear it before choosing it (Android previewVoice).
     public func previewVoice(_ voice: SettingsVoice) {
-        guard let previewer = previewer, let text = voice.sampleText, let language = voice.sampleLanguage, voice.canPreview else { return }
+        guard let previewer = previewer, let key = voice.sampleKey, voice.canPreview else { return }
         previewNotice = nil
-        if !previewer.preview(text: text, languageTag: language) {
-            previewNotice = "This device has no voice installed for that language, so the sample can't play."
+        if !previewer.preview(key: key) {
+            previewNotice = "That voice's sample couldn't be played."
         }
     }
 

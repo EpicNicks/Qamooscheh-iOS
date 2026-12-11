@@ -4,16 +4,15 @@ import QDomain
 import QModel
 
 // The exercise's prompt (web ExercisePrompt, matching Android ExercisePrompt in Exercises.kt):
-// course-language text through AnnotatedText with its play and play-slowly buttons above it,
-// then the sentence romanization; English as plain text. A tapped word's tip shows under the
+// course-language text through AnnotatedText with its play and play-slowly buttons above it
+// (only when the prompt has a recording: there is no text-to-speech), then the sentence romanization; English as plain text. A tapped word's tip shows under the
 // prompt until the next tap on the same word.
 
 public struct ExercisePrompt: View {
     private let exercise: ExerciseArtifact
     private let courseCode: String
-    private let hasVoice: Bool
+    private let canPlay: Bool
     private let onPlay: () -> Void
-    private let onInstallVoice: () -> Void
     private let onPlaySlow: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
@@ -22,16 +21,14 @@ public struct ExercisePrompt: View {
     public init(
         exercise: ExerciseArtifact,
         courseCode: String,
-        hasVoice: Bool,
+        canPlay: Bool,
         onPlay: @escaping () -> Void = {},
-        onInstallVoice: @escaping () -> Void = {},
         onPlaySlow: @escaping () -> Void = {}
     ) {
         self.exercise = exercise
         self.courseCode = courseCode
-        self.hasVoice = hasVoice
+        self.canPlay = canPlay
         self.onPlay = onPlay
-        self.onInstallVoice = onInstallVoice
         self.onPlaySlow = onPlaySlow
     }
 
@@ -43,14 +40,10 @@ public struct ExercisePrompt: View {
         return Languages.isNativeText(courseCode, exercise.prompt)
     }
 
-    private var canSpeak: Bool {
-        return hasVoice || !(exercise.promptAudio ?? [:]).isEmpty
-    }
-
     public var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if isNative {
-                audioRow
+                if canPlay { audioRow }
                 SentenceRomanization(exercise.prompt, authored: exercise.promptRomanization, scriptMode: exercise.scriptMode, tags: exercise.tags)
             }
             promptText
@@ -68,17 +61,13 @@ public struct ExercisePrompt: View {
 
     private var audioRow: some View {
         HStack(spacing: 8) {
-            audioButton(size: 48, fill: canSpeak ? palette.current : palette.locked,
-                        description: canSpeak ? "Play audio" : "No voice installed for this language. Install one",
-                        action: canSpeak ? onPlay : onInstallVoice) {
+            audioButton(size: 48, fill: palette.current, description: "Play audio", action: onPlay) {
                 Image(systemName: "speaker.wave.2.fill")
                     .font(.system(size: 22))
                     .foregroundStyle(Color.white)
             }
-            if canSpeak {
-                audioButton(size: 40, fill: (palette.current & 0x00FFFFFF) | 0xBF000000, description: "Play slowly", action: onPlaySlow) {
-                    Text("\u{1F422}").font(.system(size: 20))
-                }
+            audioButton(size: 40, fill: (palette.current & 0x00FFFFFF) | 0xBF000000, description: "Play slowly", action: onPlaySlow) {
+                Text("\u{1F422}").font(.system(size: 20))
             }
         }
     }

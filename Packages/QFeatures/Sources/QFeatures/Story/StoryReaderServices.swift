@@ -42,14 +42,13 @@ public struct StoryReaderServices: @unchecked Sendable {
     }
 
     /// Production wiring: the chapter from the pinned course on disk, takes chosen by the learner's voice, clips from the content store.
-    /// A tapped word plays its own recording (the learner's voice, else the next of the course's voices that recorded it)
-    /// and falls back to text-to-speech only when no voice has one or none will load.
+    /// A tapped word plays its own recording (the learner's voice, else the next of the course's voices that recorded it);
+    /// a word no voice recorded plays nothing, as there is no text-to-speech.
     public static func live(
         reader: CourseContentReader,
         course: @escaping @Sendable () async throws -> CourseRef?,
         preferredVoice: @escaping @Sendable (_ courseCode: String) async -> String?,
         files: ContentFileStore,
-        speech: SpeechService? = nil,
         submitter: StoryReaderCompletionSubmitting = RecordingStoryReaderCompletionSubmitter()
     ) -> StoryReaderServices {
         let words = StoryWordRecordings(makePlayer: {
@@ -86,11 +85,7 @@ public struct StoryReaderServices: @unchecked Sendable {
             },
             submitter: submitter,
             speakWord: { code, text in
-                let say = {
-                    guard let speech = speech, let tag = LessonScreenLogic.speechTag(courseCode: code, text: text) else { return }
-                    _ = speech.speak(text, languageTag: tag, rate: 1)
-                }
-                words.play(courseCode: code, text: text) { played in if !played { say() } }
+                words.play(courseCode: code, text: text) { _ in }
             })
     }
 }

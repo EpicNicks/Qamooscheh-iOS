@@ -46,7 +46,7 @@ final class LessonExerciseReportTests: XCTestCase {
         let report = exerciseReportRequest(instance: instance, submittedText: "x", reasons: [.other, .audioWrong], details: "  the audio cuts off ", courseVersion: 6, audioFiles: [])
         XCTAssertEqual(report.reasons, [.audioWrong, .other])
         XCTAssertEqual(report.details, "the audio cuts off")
-        XCTAssertNil(report.audioFiles, "text-to-speech played: no files")
+        XCTAssertNil(report.audioFiles, "no recording played: no files")
     }
 
     func testWithoutACourseVersionTheLocationIsLeftOutEntirely() {

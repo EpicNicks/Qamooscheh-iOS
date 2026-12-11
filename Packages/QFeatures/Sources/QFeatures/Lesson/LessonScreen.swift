@@ -177,9 +177,8 @@ public struct LessonScreen: View {
                             ExercisePrompt(
                                 exercise: instance.exercise,
                                 courseCode: session.courseCode,
-                                hasVoice: session.hasVoice,
+                                canPlay: session.canPlayPrompt,
                                 onPlay: { session.playPrompt(slow: false) },
-                                onInstallVoice: { session.installVoice() },
                                 onPlaySlow: { session.playPrompt(slow: true) }
                             )
                         }

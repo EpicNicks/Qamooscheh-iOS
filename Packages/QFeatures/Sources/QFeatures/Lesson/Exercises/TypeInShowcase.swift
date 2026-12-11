@@ -16,22 +16,6 @@ public enum TypeInShowcaseScenario: Sendable {
     case speak
 }
 
-/// A synthesizer with no voices at all, so the no-voice state renders the same everywhere.
-final class NoVoiceSynthesizer: SpeechSynthesizing {
-    func installedVoiceLanguages() -> [String] { [] }
-    var isSpeaking: Bool { false }
-    func speak(text: String, voiceLanguage: String, rate: Double, onEnd: @escaping () -> Void) { onEnd() }
-    func stop() {}
-}
-
-/// A synthesizer that has a Persian and a Japanese voice.
-final class VoicedSynthesizer: SpeechSynthesizing {
-    func installedVoiceLanguages() -> [String] { ["fa-IR", "ja-JP"] }
-    var isSpeaking: Bool { false }
-    func speak(text: String, voiceLanguage: String, rate: Double, onEnd: @escaping () -> Void) { onEnd() }
-    func stop() {}
-}
-
 /// Gallery for snapshot tests: the prompt audio row, the answer field and (for typing states) the in-app keyboard, driven to a scenario by pressing real keys.
 public struct TypeInShowcase: View {
     private let scenario: TypeInShowcaseScenario
@@ -113,16 +97,9 @@ public struct TypeInShowcase: View {
 
     public var body: some View {
         let p = colorScheme == .dark ? AppPalette.dark : AppPalette.light
-        let synthesizer: SpeechSynthesizing = scenario == .noVoice ? NoVoiceSynthesizer() : VoicedSynthesizer()
-        let speech = SpeechService(synthesizer: synthesizer)
         VStack(alignment: .leading, spacing: Spacing.standard.s3) {
-            PromptAudioControls(
-                speech: speech,
-                languageTag: Languages.languageInfo(courseCode)?.speechTag ?? "en-US",
-                hasRecording: false,
-                palette: p,
-                onPlay: {}, onPlaySlow: {}, onInstallVoice: {}
-            )
+            // `.noVoice` is the prompt with no recording: no play buttons.
+            PromptAudioControls(hasRecording: scenario != .noVoice, palette: p, onPlay: {}, onPlaySlow: {})
             Text(exercise.prompt)
                 .font(.system(size: 20, weight: .semibold))
                 .foregroundColor(Color(argb: p.text))

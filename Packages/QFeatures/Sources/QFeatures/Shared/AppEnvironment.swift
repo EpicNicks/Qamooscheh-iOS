@@ -163,7 +163,7 @@ public struct AppEnvironment: @unchecked Sendable {
             ?? URL(fileURLWithPath: NSTemporaryDirectory())
         let store = FileContentStore(root: support.appendingPathComponent("content", isDirectory: true))
         #if canImport(AVFoundation)
-        let previewer: VoicePreviewing? = SpeechVoicePreviewer(speech: SpeechService(synthesizer: AVSpeechSynthesizerAdapter()))
+        let previewer: VoicePreviewing? = RecordingVoicePreviewer(player: StoreRecordingPlayer(read: { key in try? store.read(key) }))
         #else
         let previewer: VoicePreviewing? = nil
         #endif
@@ -226,11 +226,6 @@ public struct AppEnvironment: @unchecked Sendable {
             await flushQueue?(uid)
             _ = try? await readingQueue.flush(userId: uid)
         }
-        #if canImport(AVFoundation)
-        let storySpeech: SpeechService? = SpeechService(synthesizer: AVSpeechSynthesizerAdapter())
-        #else
-        let storySpeech: SpeechService? = nil
-        #endif
         return AppEnvironment(
             profile: LiveProfileService(client: client),
             streak: StreakRepository(client: client),
@@ -289,7 +284,7 @@ public struct AppEnvironment: @unchecked Sendable {
                     guard let uid = await userId() else { return nil }
                     return await prefsProvider.sync(userId: uid, courseCode: code).prefs?.preferredVoice
                 },
-                files: contentStore, speech: storySpeech, submitter: readingSubmitter),
+                files: contentStore, submitter: readingSubmitter),
             flushReaderCompletions: { await readingSubmitter.flushPending(ignoreBackoff: true) })
     }
 }

@@ -29,8 +29,14 @@ struct QamooschehApp: App {
         self.appEnvironment = appEnvironment
         // The loader plans checkpoints, stories and remixes; other routes still reach the unwired placeholder until standard lessons
         // are wired. The grader is the placeholder (nothing graded on device) until M1 picks the runtime. Submit goes through the real offline queue.
+        let currentUserId = appEnvironment.currentUserId
+        let makePrefsSync = appEnvironment.makePrefsSync
         let loader = LiveLessonSetupLoader.live(
-            baseURL: baseURL, clientHeader: clientHeader, store: auth.store, pinnedCourse: appEnvironment.pinnedCourse)
+            baseURL: baseURL, clientHeader: clientHeader, store: auth.store, pinnedCourse: appEnvironment.pinnedCourse,
+            preferredVoice: { code in
+                guard let uid = await currentUserId() else { return nil }
+                return await makePrefsSync(uid, code).prefs?.preferredVoice
+            })
         var lessonEnvironment = LessonEnvironment.live(
             baseURL: baseURL, clientHeader: clientHeader, store: auth.store, loader: loader,
             onCheckpointSubmitted: { response in CheckpointRefresh.announce(response) })

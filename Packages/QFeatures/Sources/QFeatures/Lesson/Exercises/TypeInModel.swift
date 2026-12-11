@@ -151,12 +151,6 @@ public enum TypeInModel {
         return words.map { markSpoken($0) }.joined(separator: ". ")
     }
 
-    /// Play-button states (Android ExercisePrompt): with a voice or recorded audio it plays; with neither it points at installing a voice.
-    public static func canSpeak(hasVoice: Bool, hasPromptAudio: Bool) -> Bool {
-        return hasVoice || hasPromptAudio
-    }
-
     public static let playLabel = "Play audio"
     public static let playSlowLabel = "Play slowly"
-    public static let noVoiceLabel = "No voice installed for this language. Install one"
 }
