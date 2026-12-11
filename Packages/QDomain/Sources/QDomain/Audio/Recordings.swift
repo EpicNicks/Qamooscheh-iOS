@@ -15,11 +15,16 @@ public struct VoiceChoice: Equatable, Sendable {
     public var defaultVoice: String?
     /// The line's speaker's voices (audio.json `speakers`), when it has a speaker. Empty means any voice.
     public var speakerVoices: [String]
+    /// Who to try next when neither of those recorded the line, best first: the learner's own pick when a shuffled draw
+    /// stood in for it as `preferredVoice`, then audio.json's voices in their listed order. A voice the recording lacks is
+    /// skipped; after these come any other voice that has one, so a recording is never left unplayed.
+    public var fallbackVoices: [String]
 
-    public init(preferredVoice: String?, defaultVoice: String?, speakerVoices: [String] = []) {
+    public init(preferredVoice: String?, defaultVoice: String?, speakerVoices: [String] = [], fallbackVoices: [String] = []) {
         self.preferredVoice = preferredVoice
         self.defaultVoice = defaultVoice
         self.speakerVoices = speakerVoices
+        self.fallbackVoices = fallbackVoices
     }
 }
 
@@ -101,31 +106,47 @@ public enum Recordings {
         return drawFromTiers([recorded.filter { speakerVoices.contains($0) }, recorded], seed: seed, key: key)
     }
 
+    /// Every voice that recorded `audio`, in the order to play them (web recordingVoices): the line's speaker's voices
+    /// (the preferred one first) when it has a speaker, then the voice chosen for it (`preferredVoice`: the learner's, or
+    /// a shuffled draw), then `fallbackVoices`, the course default, and last any other voice the recording has, sorted (a
+    /// Swift dictionary keeps no order). Empty when nothing usable is recorded (features.yaml's recording-voice-fallback).
+    public static func recordingVoices(_ audio: AudioMap?, choice: VoiceChoice) -> [String] {
+        guard let audio = audio else { return [] }
+        func hasTake(_ voice: String?) -> Bool {
+            guard let voice = voice, let first = audio[voice]?.first else { return false }
+            return !first.isEmpty
+        }
+        var order: [String?] = []
+        if !choice.speakerVoices.isEmpty {
+            if let preferred = choice.preferredVoice, choice.speakerVoices.contains(preferred) { order.append(preferred) }
+            order.append(contentsOf: choice.speakerVoices.map { Optional($0) })
+        }
+        order.append(choice.preferredVoice)
+        order.append(contentsOf: choice.fallbackVoices.map { Optional($0) })
+        order.append(choice.defaultVoice)
+        order.append(contentsOf: audio.keys.sorted(by: utf16Less).map { Optional($0) })
+        var result: [String] = []
+        for case let voice? in order where hasTake(voice) && !result.contains(voice) { result.append(voice) }
+        return result
+    }
+
+    /// Each voice's first take, in `recordingVoices`' order: what to play, then what to try if that file won't load.
+    public static func recordingCandidates(_ audio: AudioMap?, choice: VoiceChoice) -> [String] {
+        var result: [String] = []
+        for voice in recordingVoices(audio, choice: choice) {
+            if let take = audio?[voice]?.first, !result.contains(take) { result.append(take) }
+        }
+        return result
+    }
+
     /// The path of the take to play, relative to the version root, or nil when nothing usable is recorded. Always a voice's first take.
     public static func pickRecording(_ audio: AudioMap?, choice: VoiceChoice) -> String? {
-        guard let voice = pickRecordedVoice(audio, choice: choice) else { return nil }
-        return audio?[voice]?.first
+        return recordingCandidates(audio, choice: choice).first
     }
 
     /// The voice `pickRecording` plays, or nil when nothing usable is recorded.
     public static func pickRecordedVoice(_ audio: AudioMap?, choice: VoiceChoice) -> String? {
-        guard let audio = audio else { return nil }
-        func voiceWithTake(_ voice: String?) -> String? {
-            guard let voice = voice, let first = audio[voice]?.first, !first.isEmpty else { return nil }
-            return voice
-        }
-        if !choice.speakerVoices.isEmpty {
-            if let preferred = choice.preferredVoice, choice.speakerVoices.contains(preferred), let voice = voiceWithTake(preferred) {
-                return voice
-            }
-            for voice in choice.speakerVoices {
-                if let found = voiceWithTake(voice) { return found }
-            }
-        }
-        if let voice = voiceWithTake(choice.preferredVoice) { return voice }
-        if let voice = voiceWithTake(choice.defaultVoice) { return voice }
-        // Dictionary order is unspecified; sort the voices so the fallback is stable.
-        return audio.keys.sorted(by: utf16Less).first { voiceWithTake($0) != nil }
+        return recordingVoices(audio, choice: choice).first
     }
 
     /// The dedicated slow take of the voice `pickRecording` would play, or nil when that voice has none (the caller then
@@ -140,24 +161,38 @@ public enum Recordings {
         return a == b || PersianNormalize.stripReadingAids(a) == PersianNormalize.stripReadingAids(b)
     }
 
-    /// The recording of one word as written on screen (a word-bank tile), or nil. The exercise's own tags are tried before the rest of the course's lexemes; a tile with endings attached has no recording.
+    /// The recordings of one word as written on screen (a word-bank tile, a tapped word), best first; empty when none.
+    /// The exercise's own tags are tried before the rest of the course's lexemes, so a homograph resolves to the sense the
+    /// exercise is about. Each matching lexeme gives its takes in `recordingVoices`' order, so a word the chosen voice
+    /// didn't record plays in another voice that did. A tile with endings attached has no recording.
+    public static func wordRecordings(
+        text: String,
+        exerciseTags: [String],
+        lexemeIndex: [String: LexemeIndexEntry]?,
+        choice: VoiceChoice
+    ) -> [String] {
+        guard let lexemeIndex = lexemeIndex else { return [] }
+        let word = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if word.isEmpty { return [] }
+        // Sorted so the course-wide search is deterministic (a Swift dictionary has no key order).
+        var seenTags = Set<String>()
+        var found: [String] = []
+        for tag in exerciseTags + lexemeIndex.keys.sorted(by: utf16Less) where seenTags.insert(tag).inserted {
+            guard let entry = lexemeIndex[tag], let audio = entry.audio else { continue }
+            let spellings = [parseLexemeTag(tag).surface] + (entry.forms ?? [])
+            if !spellings.contains(where: { sameWord($0, word) }) { continue }
+            for take in recordingCandidates(audio, choice: choice) where !found.contains(take) { found.append(take) }
+        }
+        return found
+    }
+
+    /// The first of `wordRecordings`, or nil.
     public static func wordRecording(
         text: String,
         exerciseTags: [String],
         lexemeIndex: [String: LexemeIndexEntry]?,
         choice: VoiceChoice
     ) -> String? {
-        guard let lexemeIndex = lexemeIndex else { return nil }
-        let word = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if word.isEmpty { return nil }
-        // Sorted so the course-wide search is deterministic (a Swift dictionary has no key order).
-        let candidates = exerciseTags + lexemeIndex.keys.sorted(by: utf16Less)
-        for tag in candidates {
-            guard let entry = lexemeIndex[tag], let audio = entry.audio else { continue }
-            let spellings = [parseLexemeTag(tag).surface] + (entry.forms ?? [])
-            if !spellings.contains(where: { sameWord($0, word) }) { continue }
-            if let recording = pickRecording(audio, choice: choice) { return recording }
-        }
-        return nil
+        return wordRecordings(text: text, exerciseTags: exerciseTags, lexemeIndex: lexemeIndex, choice: choice).first
     }
 }
