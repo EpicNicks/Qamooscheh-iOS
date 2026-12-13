@@ -1,7 +1,7 @@
 import Foundation
 
 /// Why the Google sheet returned no token. `cancelled` is the user closing it and shows nothing.
-public enum GoogleSignInError: Error, Equatable {
+public enum GoogleSignInError: Error, Equatable, Sendable {
     case cancelled
     case failed(String)
 }
