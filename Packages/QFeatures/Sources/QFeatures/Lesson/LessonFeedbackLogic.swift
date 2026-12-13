@@ -93,6 +93,20 @@ public func playsOnReveal(_ kind: AnswerRevealKind) -> Bool {
     return kind != .closest
 }
 
+/// Whether a reveal's accordion shows a play button beside its header (ledger register-answer-accordions): Closest when
+/// the shown answer can be played; Textbook and Informal when that variant has a recording of its own.
+public func revealShowsPlay(_ reveal: AnswerReveal, exercise: ExerciseArtifact, canPlayAnswer: Bool) -> Bool {
+    switch reveal.kind {
+    case .closest: return canPlayAnswer
+    case .textbook, .informal: return revealRecording(exercise, variantIndex: reveal.variantIndex) != nil
+    }
+}
+
+/// Whether the verdict line keeps the play-answer button: not when a Closest answer card carries it instead.
+public func verdictShowsPlay(_ reveals: [AnswerReveal]) -> Bool {
+    return !reveals.contains { $0.kind == .closest }
+}
+
 /// The reveals shown after tapping `kind`: a tap reveals that answer, a second tap hides it again.
 public func toggledReveals(_ shown: Set<AnswerRevealKind>, _ kind: AnswerRevealKind) -> Set<AnswerRevealKind> {
     var next = shown

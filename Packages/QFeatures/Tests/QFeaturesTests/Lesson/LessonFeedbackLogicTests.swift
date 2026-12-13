@@ -54,6 +54,25 @@ final class LessonFeedbackLogicTests: XCTestCase {
         XCTAssertEqual(closestAnswerLines(bank, feedback: wrong, submittedText: "b a"), ["a b"])
     }
 
+    func testARevealShowsAPlayButtonOnlyWhenItHasARecording() {
+        let exercise = ExerciseArtifact(type: .typeIn, scriptMode: .native, prompt: "p", answer: ["salam", "salaam", "dorood"],
+                                        answerAudio: ["v1": ["a0.mp3"]], answerVariantAudio: [["v1": ["a0.mp3"]], ["v1": []], nil])
+        let closest = AnswerReveal(kind: .closest, text: "salam", variantIndex: 0)
+        XCTAssertTrue(revealShowsPlay(closest, exercise: exercise, canPlayAnswer: true))
+        XCTAssertFalse(revealShowsPlay(closest, exercise: exercise, canPlayAnswer: false))
+        XCTAssertTrue(revealShowsPlay(AnswerReveal(kind: .textbook, text: "salam", variantIndex: 0), exercise: exercise, canPlayAnswer: false))
+        // An empty take list and a missing one are both no recording; never another variant's.
+        XCTAssertFalse(revealShowsPlay(AnswerReveal(kind: .informal, text: "salaam", variantIndex: 1), exercise: exercise, canPlayAnswer: true))
+        XCTAssertFalse(revealShowsPlay(AnswerReveal(kind: .informal, text: "dorood", variantIndex: 2), exercise: exercise, canPlayAnswer: true))
+        XCTAssertFalse(revealShowsPlay(AnswerReveal(kind: .textbook, text: "salam", variantIndex: nil), exercise: exercise, canPlayAnswer: true))
+    }
+
+    func testTheVerdictLineLosesItsPlayButtonToAClosestAnswerCard() {
+        XCTAssertFalse(verdictShowsPlay([AnswerReveal(kind: .closest, text: "salam", variantIndex: 0)]))
+        XCTAssertTrue(verdictShowsPlay([AnswerReveal(kind: .textbook, text: "salam", variantIndex: 0)]))
+        XCTAssertTrue(verdictShowsPlay([]))
+    }
+
     func testARevealOpensOnATapAndClosesOnTheNext() {
         let opened = toggledReveals([], .textbook)
         XCTAssertEqual(opened, [.textbook])
