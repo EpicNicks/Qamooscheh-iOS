@@ -1,0 +1,7 @@
+version: 1
+bundleID: com.parsling.ios.dev
+product: Qamooscheh
+infoPath: App/xtool-Info.plist
+iconPath: App/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png
+resources:
+  - App/Resources/Fonts/Vazirmatn[wght].ttf
