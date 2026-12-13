@@ -1,0 +1,22 @@
+// swift-tools-version: 5.9
+// For building on Linux/WSL with xtool (see xtool.yml). CI and Xcode use project.yml via XcodeGen.
+import PackageDescription
+
+let package = Package(
+    name: "Qamooscheh",
+    platforms: [.iOS(.v17), .macOS(.v14)],
+    products: [
+        .library(name: "Qamooscheh", targets: ["Qamooscheh"]),
+    ],
+    dependencies: [
+        .package(path: "Packages/QDesign"),
+        .package(path: "Packages/QFeatures"),
+    ],
+    targets: [
+        .target(
+            name: "Qamooscheh",
+            dependencies: ["QDesign", "QFeatures"],
+            path: "App/Sources"
+        ),
+    ]
+)
