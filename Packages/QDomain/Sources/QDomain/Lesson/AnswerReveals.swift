@@ -35,8 +35,11 @@ public func closestAnswerVariant(_ exercise: ExerciseArtifact, feedback: AnswerF
 
 /// The reveal buttons the panel offers for this answer, in display order: Closest (wrong answers only), then
 /// Textbook and Informal, each only when the artifact's textbookAnswer / informalAnswer is set. None while the
-/// answer is pending, since it hasn't been graded as correct, corrected or wrong.
-public func answerReveals(_ exercise: ExerciseArtifact, feedback: AnswerFeedback, submittedText: String) -> [AnswerReveal] {
+/// answer is pending, since it hasn't been graded as correct, corrected or wrong. Except (ledger register-label):
+/// an answer in the learner's own language (`inCourseLanguage` false, an English translation) gets neither, since
+/// its register is no news to them; and after a right answer the one that is the answer given is left out, since
+/// it would only show what they typed (answerRegisterLabel names it instead).
+public func answerReveals(_ exercise: ExerciseArtifact, feedback: AnswerFeedback, submittedText: String, inCourseLanguage: Bool = true) -> [AnswerReveal] {
     if feedback.verdict == .pending { return [] }
     var reveals: [AnswerReveal] = []
     if feedback.verdict == .incorrect {
@@ -45,13 +48,42 @@ public func answerReveals(_ exercise: ExerciseArtifact, feedback: AnswerFeedback
             reveals.append(AnswerReveal(kind: .closest, text: closest.text, variantIndex: closest.index))
         }
     }
-    if let text = exercise.textbookAnswer, !text.isEmpty {
+    if !inCourseLanguage { return reveals }
+    let given: AnswerVariant? = feedback.verdict == .incorrect ? nil : shownAnswerVariant(exercise, submittedText: submittedText)
+    func isGiven(_ index: Int?, _ text: String) -> Bool {
+        guard let given = given else { return false }
+        if let index = index { return index == given.index }
+        return text == given.text
+    }
+    if let text = exercise.textbookAnswer, !text.isEmpty, !isGiven(exercise.textbookAnswerIndex, text) {
         reveals.append(AnswerReveal(kind: .textbook, text: text, variantIndex: exercise.textbookAnswerIndex))
     }
-    if let text = exercise.informalAnswer, !text.isEmpty {
+    if let text = exercise.informalAnswer, !text.isEmpty, !isGiven(exercise.informalAnswerIndex, text) {
         reveals.append(AnswerReveal(kind: .informal, text: text, variantIndex: exercise.informalAnswerIndex))
     }
     return reveals
+}
+
+/// Whether the exercise's answers are in the course's language (Persian script for fa) rather than the learner's
+/// own: false for a translation into English.
+public func answersInCourseLanguage(_ exercise: ExerciseArtifact, courseCode: String?) -> Bool {
+    return Languages.isNativeText(courseCode, exercise.answer.joined(separator: " "))
+}
+
+/// The register of the answer the learner gave, as the label beside their XP (ledger register-label): "Textbook",
+/// "Informal" or "Literal". nil after a wrong or pending answer, for an answer in the learner's own language, and
+/// when the variant they gave is unclassified.
+public func answerRegisterLabel(_ exercise: ExerciseArtifact, feedback: AnswerFeedback, submittedText: String, inCourseLanguage: Bool = true) -> String? {
+    guard inCourseLanguage, feedback.verdict == .correct || feedback.verdict == .acceptedWithCorrection,
+          let registers = exercise.answerRegisters else { return nil }
+    let index = shownAnswerVariant(exercise, submittedText: submittedText).index
+    guard index >= 0, index < registers.count else { return nil }
+    switch registers[index] ?? "" {
+    case "formal": return "Textbook"
+    case "informal": return "Informal"
+    case "literal": return "Literal"
+    default: return nil
+    }
 }
 
 /// The recording a reveal plays: that variant's own answerVariantAudio take. Variant 0 is the main answer, so

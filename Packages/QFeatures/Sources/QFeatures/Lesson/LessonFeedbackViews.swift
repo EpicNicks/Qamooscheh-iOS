@@ -101,9 +101,13 @@ public struct AnswerFeedbackView: View {
     private let reportForm: ExerciseReportForm?
     private let startRevealed: Bool
     private let animated: Bool
+    private let courseCode: String?
 
+    /// `courseCode` decides whether the answer is in the course's language; an English answer says nothing about its
+    /// register (ledger register-label). nil treats it as in the course's language.
     public init(
         review: FeedbackReview,
+        courseCode: String? = nil,
         onContinue: @escaping () -> Void,
         onPlayAnswer: (() -> Void)? = nil,
         onPlayReveal: ((AnswerReveal) -> Void)? = nil,
@@ -112,6 +116,7 @@ public struct AnswerFeedbackView: View {
         animated: Bool = true
     ) {
         self.review = review
+        self.courseCode = courseCode
         self.onContinue = onContinue
         self.onPlayAnswer = onPlayAnswer
         self.onPlayReveal = onPlayReveal
@@ -122,7 +127,7 @@ public struct AnswerFeedbackView: View {
 
     public var body: some View {
         AnswerFeedbackContent(
-            review: review, onContinue: onContinue, onPlayAnswer: onPlayAnswer, onPlayReveal: onPlayReveal,
+            review: review, courseCode: courseCode, onContinue: onContinue, onPlayAnswer: onPlayAnswer, onPlayReveal: onPlayReveal,
             reportForm: reportForm, startRevealed: startRevealed, animated: animated
         )
         .id(feedbackResetKey(instanceKey: review.instance.key, submittedText: review.submittedText))
@@ -132,6 +137,7 @@ public struct AnswerFeedbackView: View {
 /// Holds the per-answer state; `.id` on it resets the open answers, reporting and showOthers for each new answer.
 private struct AnswerFeedbackContent: View {
     let review: FeedbackReview
+    let courseCode: String?
     let onContinue: () -> Void
     let onPlayAnswer: (() -> Void)?
     let onPlayReveal: ((AnswerReveal) -> Void)?
@@ -154,7 +160,9 @@ private struct AnswerFeedbackContent: View {
         let accent: UInt32 = kind == .pending ? p.textMuted : (kind == .correct ? p.success : p.danger)
         let lines = closestAnswerLines(review.instance.exercise, feedback: review.feedback, submittedText: review.submittedText)
         let others = Array(lines.dropFirst())
-        let reveals = answerReveals(review.instance.exercise, feedback: review.feedback, submittedText: review.submittedText)
+        let inCourseLanguage = courseCode.map { answersInCourseLanguage(review.instance.exercise, courseCode: $0) } ?? true
+        let reveals = answerReveals(review.instance.exercise, feedback: review.feedback, submittedText: review.submittedText, inCourseLanguage: inCourseLanguage)
+        let registerLabel = answerRegisterLabel(review.instance.exercise, feedback: review.feedback, submittedText: review.submittedText, inCourseLanguage: inCourseLanguage)
         let open = shownReveals
         VStack(alignment: .leading, spacing: Spacing.standard.s2) {
             switch kind {
@@ -170,6 +178,7 @@ private struct AnswerFeedbackContent: View {
                 HStack(spacing: Spacing.standard.s2) {
                     Text("Correct!").font(.system(size: 20, weight: .heavy)).foregroundColor(Color(argb: accent))
                     XpBurst(amount: review.xp, animated: animated)
+                    if let label = registerLabel { RegisterChip(label: label, p: p) }
                     Spacer()
                     reportButton(p)
                     playButton(accent)
@@ -328,6 +337,25 @@ private struct AnswerFeedbackContent: View {
             }
             .accessibilityLabel("Play the answer")
         }
+    }
+}
+
+/// The register of the answer given, beside the XP (ledger register-label): a small muted outlined pill, so it reads
+/// as a side note rather than part of the verdict.
+private struct RegisterChip: View {
+    let label: String
+    let p: AppPalette
+
+    var body: some View {
+        Text(label)
+            .font(.system(size: 12, weight: .semibold))
+            .tracking(0.4)
+            .foregroundColor(Color(argb: p.textMuted))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 2)
+            .background(Capsule().fill(Color(argb: p.surface)))
+            .overlay(Capsule().stroke(Color(argb: p.border), lineWidth: 1))
+            .accessibilityLabel(label + " register")
     }
 }
 
