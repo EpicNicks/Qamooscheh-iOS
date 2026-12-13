@@ -145,6 +145,7 @@ private struct AnswerFeedbackContent: View {
     @State private var reporting = false
     @State private var showOthers = false
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let p = lessonPalette(colorScheme)
@@ -178,7 +179,8 @@ private struct AnswerFeedbackContent: View {
                     Text("Not quite.").font(.system(size: 20, weight: .heavy)).foregroundColor(Color(argb: accent))
                     Spacer()
                     reportButton(p)
-                    playButton(accent)
+                    // The Closest answer card carries the play button when there is one.
+                    if verdictShowsPlay(reveals) { playButton(accent) }
                 }
             }
             if review.extraPlays {
@@ -188,18 +190,9 @@ private struct AnswerFeedbackContent: View {
                 Text(note).font(.system(size: 15)).foregroundColor(Color(argb: p.text))
             }
             if !reveals.isEmpty {
-                revealButtons(reveals, open: open, accent: accent, p: p)
-                ForEach(reveals.filter { open.contains($0.kind) }, id: \.kind) { reveal in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(answerRevealTitle(reveal.kind))
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundColor(Color(argb: p.textMuted))
-                            .accessibilityAddTraits(.isHeader)
-                        if reveal.kind == .closest {
-                            closestAnswer(lines: lines, others: others, p: p)
-                        } else {
-                            AnnotatedText(reveal.text, scriptMode: review.instance.exercise.scriptMode, tags: review.instance.exercise.tags, fontSize: 18)
-                        }
+                VStack(spacing: Spacing.standard.s2) {
+                    ForEach(reveals, id: \.kind) { reveal in
+                        revealAccordion(reveal, isOpen: open.contains(reveal.kind), accent: accent, p: p, lines: lines, others: others)
                     }
                 }
             }
@@ -247,36 +240,75 @@ private struct AnswerFeedbackContent: View {
         }
     }
 
-    /// One icon-and-label button per reveal (issue #167), in row order; they stack in a column when the row won't fit.
-    /// A tap opens that answer and a second tap closes it. Textbook and Informal play their own recording as they open;
-    /// Closest plays nothing itself (the play button speaks the closest answer).
-    private func revealButtons(_ reveals: [AnswerReveal], open: Set<AnswerRevealKind>, accent: UInt32, p: AppPalette) -> some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: Spacing.standard.s2) { revealButtonList(reveals, open: open, accent: accent, p: p) }
-            VStack(alignment: .leading, spacing: Spacing.standard.s2) { revealButtonList(reveals, open: open, accent: accent, p: p) }
-        }
-    }
-
-    private func revealButtonList(_ reveals: [AnswerReveal], open: Set<AnswerRevealKind>, accent: UInt32, p: AppPalette) -> some View {
-        ForEach(reveals, id: \.kind) { reveal in
-            let isOpen = open.contains(reveal.kind)
-            Button(action: {
-                tappedReveals = toggledReveals(open, reveal.kind)
-                if !isOpen && playsOnReveal(reveal.kind) { onPlayReveal?(reveal) }
-            }) {
-                Label(answerRevealTitle(reveal.kind), systemImage: answerRevealSymbol(reveal.kind))
-                    .font(.system(size: 15, weight: .bold))
-                    .lineLimit(1)
-                    .fixedSize()
-                    .foregroundColor(Color(argb: isOpen ? p.primaryContrast : accent))
-                    .padding(.horizontal, Spacing.standard.s2)
-                    .frame(minHeight: 44)
-                    .background(RoundedRectangle(cornerRadius: Radii.standard.md).fill(Color(argb: isOpen ? accent : p.surface)))
-                    // A real button (ledger register-answer-buttons-look): a 2 pt border and a filled face, solid while open.
-                    .overlay(RoundedRectangle(cornerRadius: Radii.standard.md).stroke(Color(argb: accent), lineWidth: 2))
+    /// One reveal (issue #167) as a full-width accordion (ledger register-answer-accordions): a bordered header with its
+    /// icon, label and chevron that opens the answer inside the same card, and a play button beside the header when the
+    /// answer has a recording. A tap opens it and a second tap closes it. Textbook and Informal play their own recording
+    /// as they open; Closest plays nothing itself (its play button speaks the closest answer).
+    private func revealAccordion(_ reveal: AnswerReveal, isOpen: Bool, accent: UInt32, p: AppPalette, lines: [String], others: [String]) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Radii.standard.md)
+        let exercise = review.instance.exercise
+        let showsPlay = revealShowsPlay(reveal, exercise: exercise, canPlayAnswer: onPlayAnswer != nil)
+            && (reveal.kind == .closest || onPlayReveal != nil)
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 0) {
+                Button(action: {
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                        tappedReveals = toggledReveals(shownReveals, reveal.kind)
+                    }
+                    if !isOpen && playsOnReveal(reveal.kind) { onPlayReveal?(reveal) }
+                }) {
+                    HStack(spacing: Spacing.standard.s2) {
+                        Image(systemName: answerRevealSymbol(reveal.kind))
+                            .font(.system(size: 18, weight: .semibold))
+                            .frame(width: 24)
+                        Text(answerRevealTitle(reveal.kind))
+                            .font(.system(size: 16, weight: .bold))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 15, weight: .bold))
+                            .rotationEffect(.degrees(isOpen ? 180 : 0))
+                    }
+                    .foregroundColor(Color(argb: accent))
+                    .padding(.horizontal, Spacing.standard.s3)
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(answerRevealAccessibilityLabel(reveal.kind, open: isOpen))
+                .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
+                if showsPlay {
+                    Rectangle().fill(Color(argb: accent).opacity(0.4)).frame(width: 1, height: 28)
+                    Button(action: {
+                        if reveal.kind == .closest { onPlayAnswer?() } else { onPlayReveal?(reveal) }
+                    }) {
+                        Image(systemName: "speaker.wave.2.fill")
+                            .foregroundColor(Color(argb: accent))
+                            .frame(width: 48, height: 48)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Play the " + answerRevealTitle(reveal.kind).lowercased())
+                }
             }
-            .accessibilityLabel(answerRevealAccessibilityLabel(reveal.kind, open: isOpen))
+            if isOpen {
+                VStack(alignment: .leading, spacing: Spacing.standard.s2) {
+                    if reveal.kind == .closest {
+                        closestAnswer(lines: lines, others: others, p: p)
+                    } else {
+                        AnnotatedText(reveal.text, scriptMode: exercise.scriptMode, tags: exercise.tags, fontSize: 18)
+                    }
+                }
+                .padding(.horizontal, Spacing.standard.s3)
+                .padding(.bottom, Spacing.standard.s3)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
         }
+        // A real button (ledger register-answer-buttons-look): a 2 pt border and a filled face, tinted while open.
+        .background(shape.fill(isOpen ? Color(argb: accent).opacity(0.12) : Color(argb: p.surface)))
+        .overlay(shape.stroke(Color(argb: accent), lineWidth: 2))
+        .clipShape(shape)
+        .accessibilityElement(children: .contain)
     }
 
     /// Any answer can be reported (Android FeedbackPanel), when the exercise has tags and a report channel is wired.
