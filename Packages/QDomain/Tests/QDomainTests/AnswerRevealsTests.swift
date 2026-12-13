@@ -32,14 +32,39 @@ final class AnswerRevealsTests: XCTestCase {
         ])
     }
 
-    func testARightOrCorrectedAnswerOffersOnlyTheRegisterAnswers() {
-        XCTAssertEqual(kinds(answerReveals(typeIn(), feedback: right, submittedText: "سلام")), [.textbook, .informal])
-        XCTAssertEqual(kinds(answerReveals(typeIn(), feedback: corrected, submittedText: "سلام")), [.textbook, .informal])
+    func testARightAnswerInNeitherRegisterOffersBothRegisterAnswers() {
+        XCTAssertEqual(kinds(answerReveals(typeIn(), feedback: right, submittedText: "درود")), [.textbook, .informal])
+        XCTAssertEqual(kinds(answerReveals(typeIn(), feedback: corrected, submittedText: "درود")), [.textbook, .informal])
+    }
+
+    func testARightAnswerLeavesOutTheRegisterAnswerItIsWhichTheLabelNames() {
+        XCTAssertEqual(kinds(answerReveals(typeIn(), feedback: right, submittedText: "سلام")), [.informal])
+        XCTAssertEqual(kinds(answerReveals(typeIn(), feedback: corrected, submittedText: "های")), [.textbook])
+        XCTAssertEqual(answerRegisterLabel(typeIn(), feedback: right, submittedText: "سلام"), "Textbook")
+        XCTAssertEqual(answerRegisterLabel(typeIn(), feedback: corrected, submittedText: "های"), "Informal")
+        // The unclassified variant given: no label.
+        XCTAssertNil(answerRegisterLabel(typeIn(), feedback: right, submittedText: "درود"))
+    }
+
+    func testNoRegisterLabelAfterAWrongOrPendingAnswer() {
+        XCTAssertNil(answerRegisterLabel(typeIn(), feedback: wrong, submittedText: "سلام"))
+        XCTAssertNil(answerRegisterLabel(typeIn(), feedback: pending, submittedText: "سلام"))
+    }
+
+    func testAnEnglishAnswerSaysNothingAboutItsRegister() {
+        let english = ExerciseArtifact(
+            type: .typeIn, scriptMode: .native, prompt: "سلام", answer: ["Hello", "Hi"],
+            answerRegisters: ["formal", "informal"], textbookAnswerIndex: 0, textbookAnswer: "Hello", informalAnswerIndex: 1, informalAnswer: "Hi")
+        XCTAssertFalse(answersInCourseLanguage(english, courseCode: "fa"))
+        XCTAssertTrue(answersInCourseLanguage(typeIn(), courseCode: "fa"))
+        XCTAssertEqual(answerReveals(english, feedback: right, submittedText: "Hello", inCourseLanguage: false), [])
+        XCTAssertEqual(kinds(answerReveals(english, feedback: wrong, submittedText: "x", inCourseLanguage: false)), [.closest])
+        XCTAssertNil(answerRegisterLabel(english, feedback: right, submittedText: "Hello", inCourseLanguage: false))
     }
 
     func testEachRegisterButtonOnlyWhenTheArtifactNamesThatAnswer() {
-        XCTAssertEqual(kinds(answerReveals(typeIn(textbook: false), feedback: right, submittedText: "x")), [.informal])
-        XCTAssertEqual(kinds(answerReveals(typeIn(informal: false), feedback: right, submittedText: "x")), [.textbook])
+        XCTAssertEqual(kinds(answerReveals(typeIn(textbook: false), feedback: right, submittedText: "درود")), [.informal])
+        XCTAssertEqual(kinds(answerReveals(typeIn(informal: false), feedback: right, submittedText: "درود")), [.textbook])
         let unclassified = ExerciseArtifact(type: .typeIn, scriptMode: .native, prompt: "p", answer: ["a"])
         XCTAssertEqual(answerReveals(unclassified, feedback: right, submittedText: "a"), [])
         XCTAssertEqual(kinds(answerReveals(unclassified, feedback: wrong, submittedText: "b")), [.closest])

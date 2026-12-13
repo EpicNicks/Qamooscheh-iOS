@@ -277,6 +277,7 @@ public struct LessonScreen: View {
         if let review = session.review {
             AnswerFeedbackView(
                 review: review,
+                courseCode: session.courseCode,
                 onContinue: { session.continueOn() },
                 onPlayAnswer: session.canPlayAnswer ? { session.playAnswer() } : nil,
                 onPlayReveal: { session.playReveal($0) },
