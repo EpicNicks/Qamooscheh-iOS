@@ -179,7 +179,7 @@ private struct AccountSection: View {
             .buttonStyle(.bordered)
             .foregroundColor(Color(argb: p.danger))
             .disabled(model.signingOut)
-            .confirmationDialog("Sign out of Qamooscheh?", isPresented: $confirming, titleVisibility: .visible) {
+            .confirmationDialog("Sign out of ParsLing?", isPresented: $confirming, titleVisibility: .visible) {
                 Button("Sign out", role: .destructive) { Task { await model.signOut() } }
                 Button("Cancel", role: .cancel) {}
             }

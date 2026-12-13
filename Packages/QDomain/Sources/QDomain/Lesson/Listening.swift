@@ -120,4 +120,4 @@ public func screenUnplayable<T: Equatable>(_ items: [T], submitted: Bool, exerci
 }
 
 /// Shown when a lesson is declined for an exercise this build can't play.
-public let unplayableLessonMessage = "Some exercises in this Parsle can't be played on this version of Qamooscheh. Try updating the app."
+public let unplayableLessonMessage = "Some exercises in this Parsle can't be played on this version of ParsLing. Try updating the app."

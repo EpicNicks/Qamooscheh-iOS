@@ -4,13 +4,13 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleDisplayName</key>
-	<string>Qamooscheh</string>
+	<string>ParsLing Dev</string>
 	<key>CFBundleShortVersionString</key>
 	<string>0.1.0</string>
 	<key>CFBundleVersion</key>
 	<string>1</string>
 	<key>NSContactsUsageDescription</key>
-	<string>Qamooscheh checks your contacts' email addresses, hashed on your device, to find friends who opted in. Contacts are never uploaded or stored.</string>
+	<string>ParsLing checks your contacts' email addresses, hashed on your device, to find friends who opted in. Contacts are never uploaded or stored.</string>
 	<key>UILaunchScreen</key>
 	<dict/>
 	<key>UISupportedInterfaceOrientations</key>
