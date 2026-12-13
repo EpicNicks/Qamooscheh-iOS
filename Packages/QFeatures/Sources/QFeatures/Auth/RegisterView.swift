@@ -8,11 +8,13 @@ public struct RegisterView: View {
 
     @ObservedObject private var viewModel: RegisterViewModel
     private let onSignIn: () -> Void
+    private let google: GoogleSignInProvider?
     @Environment(\.colorScheme) private var colorScheme
     @FocusState private var focus: Field?
 
-    public init(viewModel: RegisterViewModel, onSignIn: @escaping () -> Void) {
+    public init(viewModel: RegisterViewModel, google: GoogleSignInProvider? = nil, onSignIn: @escaping () -> Void) {
         self.viewModel = viewModel
+        self.google = google
         self.onSignIn = onSignIn
     }
 
@@ -66,10 +68,20 @@ public struct RegisterView: View {
                     enabled: fieldsEnabled && viewModel.canSubmit,
                     action: submit
                 )
+                // Android: hidden while sign-ups are closed.
+                if !closed && GoogleSignInFlow.isEnabled(google) {
+                    AuthGoogleSection(palette: palette, enabled: !viewModel.isSubmitting, action: continueWithGoogle)
+                }
                 AuthFooterLink(prompt: "Already have an account?", action: "Sign in", palette: palette, onTap: onSignIn)
             }
         }
         .task { await viewModel.loadRegistrationStatus() }
+    }
+
+    private func continueWithGoogle() {
+        guard let google else { return }
+        focus = nil
+        Task { await viewModel.continueWithGoogle(google) }
     }
 
     private func submit() {

@@ -11,11 +11,15 @@ let package = Package(
     dependencies: [
         .package(path: "Packages/QDesign"),
         .package(path: "Packages/QFeatures"),
+        .package(url: "https://github.com/google/GoogleSignIn-iOS", exact: "9.2.0"),
     ],
     targets: [
         .target(
             name: "Qamooscheh",
-            dependencies: ["QDesign", "QFeatures"],
+            dependencies: [
+                "QDesign", "QFeatures",
+                .product(name: "GoogleSignIn", package: "GoogleSignIn-iOS"),
+            ],
             path: "App/Sources"
         ),
     ]

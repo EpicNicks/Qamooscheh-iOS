@@ -5,17 +5,20 @@ import QNetwork
 public struct AuthEnvironment: Sendable {
     public let store: SessionStore
     public let service: AuthService
+    /// nil (or a blank server client ID) hides Continue with Google.
+    public let google: GoogleSignInProvider?
 
-    public init(store: SessionStore, service: AuthService) {
+    public init(store: SessionStore, service: AuthService, google: GoogleSignInProvider? = nil) {
         self.store = store
         self.service = service
+        self.google = google
     }
 
     /// Keychain-backed store and the real AuthApi.
-    public static func live(baseURL: URL, clientHeader: String) -> AuthEnvironment {
+    public static func live(baseURL: URL, clientHeader: String, google: GoogleSignInProvider? = nil) -> AuthEnvironment {
         let store = KeychainSessionStore()
         let client = ApiClient(baseURL: baseURL, clientHeader: clientHeader, store: store)
-        return AuthEnvironment(store: store, service: AuthApi(client: client, store: store))
+        return AuthEnvironment(store: store, service: AuthApi(client: client, store: store), google: google)
     }
 }
 

@@ -8,11 +8,13 @@ public struct LoginView: View {
 
     @ObservedObject private var viewModel: LoginViewModel
     private let onCreateAccount: () -> Void
+    private let google: GoogleSignInProvider?
     @Environment(\.colorScheme) private var colorScheme
     @FocusState private var focus: Field?
 
-    public init(viewModel: LoginViewModel, onCreateAccount: @escaping () -> Void) {
+    public init(viewModel: LoginViewModel, google: GoogleSignInProvider? = nil, onCreateAccount: @escaping () -> Void) {
         self.viewModel = viewModel
+        self.google = google
         self.onCreateAccount = onCreateAccount
     }
 
@@ -55,10 +57,19 @@ public struct LoginView: View {
                     enabled: viewModel.canSubmit,
                     action: submit
                 )
+                if GoogleSignInFlow.isEnabled(google) {
+                    AuthGoogleSection(palette: palette, enabled: !viewModel.isSubmitting, action: continueWithGoogle)
+                }
                 AuthFooterLink(prompt: "New here?", action: "Create an account", palette: palette, onTap: onCreateAccount)
             }
         }
         .task { await viewModel.loadRegistrationStatus() }
+    }
+
+    private func continueWithGoogle() {
+        guard let google else { return }
+        focus = nil
+        Task { await viewModel.continueWithGoogle(google) }
     }
 
     private func submit() {

@@ -16,6 +16,9 @@ packages:
   SnapshotTesting:
     url: https://github.com/pointfreeco/swift-snapshot-testing
     exactVersion: 1.17.6
+  GoogleSignIn:
+    url: https://github.com/google/GoogleSignIn-iOS
+    exactVersion: 9.2.0
 targets:
   Qamooscheh:
     type: application
@@ -26,10 +29,16 @@ targets:
     dependencies:
       - package: QDesign
       - package: QFeatures
+      - package: GoogleSignIn
+        product: GoogleSignIn
     settings:
       base:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: "YES"
+        # Google keys and the URL scheme (INFOPLIST_KEY_ cannot express CFBundleURLTypes); merged with the generated plist.
+        INFOPLIST_FILE: App/Info.plist
+        # The backend's web client ID (the ID token audience); same value Android passes as serverClientId.
+        GOOGLE_SERVER_CLIENT_ID: 126971639564-d25m03mlekdcte7ajois6u68tj8venqb.apps.googleusercontent.com
         INFOPLIST_KEY_CFBundleDisplayName: Qamooscheh
         INFOPLIST_KEY_NSContactsUsageDescription: "Qamooscheh checks your contacts' email addresses, hashed on your device, to find friends who opted in. Contacts are never uploaded or stored."
         INFOPLIST_KEY_UILaunchScreen_Generation: "YES"
@@ -41,8 +50,12 @@ targets:
       configs:
         Debug:
           PRODUCT_BUNDLE_IDENTIFIER: com.parsling.ios.dev
+          GOOGLE_CLIENT_ID: 126971639564-gidlmsg20s81bqtl3qjjhjldvtphg476.apps.googleusercontent.com
+          GOOGLE_REVERSED_CLIENT_ID: com.googleusercontent.apps.126971639564-gidlmsg20s81bqtl3qjjhjldvtphg476
         Release:
           PRODUCT_BUNDLE_IDENTIFIER: com.parsling.ios
+          GOOGLE_CLIENT_ID: 126971639564-8juvj0229jncnflm13p9cssc0n26ot6j.apps.googleusercontent.com
+          GOOGLE_REVERSED_CLIENT_ID: com.googleusercontent.apps.126971639564-8juvj0229jncnflm13p9cssc0n26ot6j
   QamooschehTests:
     type: bundle.unit-test
     platform: iOS
