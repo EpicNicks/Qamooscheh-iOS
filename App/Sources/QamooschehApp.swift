@@ -1,6 +1,7 @@
 import SwiftUI
 import QDesign
 import QFeatures
+import GoogleSignIn
 
 @main
 struct QamooschehApp: App {
@@ -19,7 +20,9 @@ struct QamooschehApp: App {
         ScriptFonts.registerBundledFonts()
         let baseURL = URL(string: "https://api.parsling.com")!
         let clientHeader = "ios/0.1.0"
-        let auth = AuthEnvironment.live(baseURL: baseURL, clientHeader: clientHeader)
+        let google = LiveGoogleSignInProvider.fromInfoPlist()
+        google?.configure()
+        let auth = AuthEnvironment.live(baseURL: baseURL, clientHeader: clientHeader, google: google)
         self.auth = auth
         self.onboarding = OnboardingEnvironment.live(baseURL: baseURL, clientHeader: clientHeader, store: auth.store)
         // One offline queue and flusher for lessons and the Stow flow, so a queued result is never sent twice.
@@ -61,6 +64,7 @@ struct QamooschehApp: App {
                 }
             }
             .id(sessionEpoch)
+            .onOpenURL { url in _ = GIDSignIn.sharedInstance.handle(url) }
             .lowStorageAlert()
         }
     }
