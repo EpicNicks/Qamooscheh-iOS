@@ -168,17 +168,6 @@ final class LiveLessonSetupLoaderTests: XCTestCase {
         XCTAssertEqual(setup?.courseVersion, 4)
     }
 
-    func testAStandardSkillStillReachesTheFallback() async {
-        let standard = SkillArtifact(id: "s", title: "S", exercises: [bank("a")])
-        let loader = makeLoader(skills: ["u1/s": standard])
-        do {
-            _ = try await loader.setup(for: LessonRoute(unitKey: "u1", skillKey: "s"))
-            XCTFail("expected the placeholder to throw")
-        } catch {
-            XCTAssertTrue(error is UnwiredLessonSetupLoader.NotWired)
-        }
-    }
-
     func testRemixBuildsFromThePickedThemesStandardLessonsOnly() async throws {
         let index = ThemeIndexArtifact(themes: [
             ThemeEntry(id: "food", lessons: [

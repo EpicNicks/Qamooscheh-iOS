@@ -30,12 +30,21 @@ struct QamooschehApp: App {
         let appEnvironment = AppEnvironment.live(
             baseURL: baseURL, clientHeader: clientHeader, sessions: auth.store, flushQueue: sharedQueue.flush)
         self.appEnvironment = appEnvironment
-        // The loader plans checkpoints, stories and remixes; other routes still reach the unwired placeholder until standard lessons
-        // are wired. The grader is the placeholder (nothing graded on device) until M1 picks the runtime. Submit goes through the real offline queue.
+        // The loader plans every route (cursor lessons, practice, checkpoints, stories, remixes) on the course version on disk,
+        // and reads and saves the lesson's server prefs through the course's PrefsSync. The grader is the placeholder (nothing
+        // graded on device) until M1 picks the runtime. Submit goes through the real offline queue.
         let currentUserId = appEnvironment.currentUserId
         let makePrefsSync = appEnvironment.makePrefsSync
+        let pinnedCourse = appEnvironment.pinnedCourse
+        let fetchBootstrap = appEnvironment.bootstrap
         let loader = LiveLessonSetupLoader.live(
-            baseURL: baseURL, clientHeader: clientHeader, store: auth.store, pinnedCourse: appEnvironment.pinnedCourse,
+            baseURL: baseURL, clientHeader: clientHeader, store: auth.store, pinnedCourse: pinnedCourse,
+            position: { (try? await fetchBootstrap())?.position },
+            prefs: {
+                guard let uid = await currentUserId(), !uid.isEmpty,
+                      let course = try? await pinnedCourse() else { return nil }
+                return makePrefsSync(uid, course.code)
+            },
             preferredVoice: { code in
                 guard let uid = await currentUserId() else { return nil }
                 return await makePrefsSync(uid, code).prefs?.preferredVoice

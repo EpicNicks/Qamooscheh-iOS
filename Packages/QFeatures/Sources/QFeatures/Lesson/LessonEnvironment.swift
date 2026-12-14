@@ -34,8 +34,10 @@ public struct LessonRoute: Identifiable, Equatable, Sendable {
     public var origin: LessonOrigin
     /// A remix that opens with the learner's rough spots (the server's words they keep missing); alone, or ahead of the picked topics.
     public var includeRoughSpots: Bool
+    /// A stowed lesson tried again: planned by name (GET /v1/sessions/for-lesson, Android's DeepDiveRoute), not from the cursor.
+    public var stowedRetry: Bool
 
-    public init(id: UUID = UUID(), unitKey: String? = nil, skillKey: String, practice: Bool = false, checkpointSummary: String? = nil, checkpoint: Bool = false, remixThemeIds: [String]? = nil, exerciseRefs: [StarredPracticeExercise]? = nil, exerciseCourseVersion: Int? = nil, deepDiveLessonKey: String? = nil, remixContents: RemixContents? = nil, hardcore: Bool = false, includeRoughSpots: Bool = false, origin: LessonOrigin = .path) {
+    public init(id: UUID = UUID(), unitKey: String? = nil, skillKey: String, practice: Bool = false, checkpointSummary: String? = nil, checkpoint: Bool = false, remixThemeIds: [String]? = nil, exerciseRefs: [StarredPracticeExercise]? = nil, exerciseCourseVersion: Int? = nil, deepDiveLessonKey: String? = nil, remixContents: RemixContents? = nil, hardcore: Bool = false, includeRoughSpots: Bool = false, origin: LessonOrigin = .path, stowedRetry: Bool = false) {
         self.id = id
         self.unitKey = unitKey
         self.skillKey = skillKey
@@ -50,6 +52,7 @@ public struct LessonRoute: Identifiable, Equatable, Sendable {
         self.hardcore = hardcore
         self.includeRoughSpots = includeRoughSpots
         self.origin = origin
+        self.stowedRetry = stowedRetry
     }
 
     /// This route launched from `origin`.
@@ -146,7 +149,7 @@ public struct RemixClozePool: Equatable, Sendable {
     }
 }
 
-/// PLACEHOLDER until the path screen host reads course content from disk: every lesson fails to start, visibly, rather than playing fake content.
+/// A loader that opens nothing: every lesson fails to start, visibly. Tests only; the app uses `LiveLessonSetupLoader`.
 public struct UnwiredLessonSetupLoader: LessonSetupLoading {
     public struct NotWired: Error, Equatable {}
 
@@ -239,7 +242,7 @@ public struct LessonEnvironment {
         baseURL: URL,
         clientHeader: String,
         store: SessionStore,
-        loader: LessonSetupLoading = UnwiredLessonSetupLoader(),
+        loader: LessonSetupLoading,
         onFeedback: @escaping (FeedbackEvent) -> Void = { _ in },
         effects: FeedbackEffects? = .shared,
         onCheckpointSubmitted: @escaping @Sendable (CheckpointSubmitResponse) async -> Void = { _ in }

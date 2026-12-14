@@ -67,6 +67,14 @@ final class AppPathNavigatorTests: XCTestCase {
         XCTAssertEqual(
             Opened(AppPathNavigator.retryStowed(skill("s1", stowed: true))),
             .lesson(unitKey: "u1", skillKey: "s1", practice: false, checkpoint: false, deepDive: nil))
+        if case .lesson(let route) = AppPathNavigator.retryStowed(skill("s1", stowed: true)) {
+            XCTAssertTrue(route.stowedRetry)
+        } else {
+            XCTFail("a stowed retry opens a lesson")
+        }
+        if case .lesson(let route) = AppPathNavigator.start(skill("s1")) {
+            XCTAssertFalse(route.stowedRetry)
+        }
     }
 
     func testCheckpointNamesTheTargetPosition() {

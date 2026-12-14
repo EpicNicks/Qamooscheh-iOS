@@ -60,9 +60,9 @@ public struct AppPathNavigator: PathNavigator {
         return .lesson(LessonRoute(unitKey: skill.unitKey, skillKey: skill.skillKey, practice: true, origin: origin))
     }
 
-    /// A stowed lesson through the ordinary route, so a pass is submitted and the server clears the stow.
+    /// A stowed lesson, planned by name (Android DeepDiveRoute) and submitted, so a pass clears the stow.
     public static func retryStowed(_ skill: PathSkill, origin: LessonOrigin = .path) -> PathDestination {
-        .lesson(LessonRoute(unitKey: skill.unitKey, skillKey: skill.skillKey, origin: origin))
+        .lesson(LessonRoute(unitKey: skill.unitKey, skillKey: skill.skillKey, origin: origin, stowedRetry: true))
     }
 
     public static func checkpoint(_ target: PositionKey, origin: LessonOrigin = .path) -> PathDestination {

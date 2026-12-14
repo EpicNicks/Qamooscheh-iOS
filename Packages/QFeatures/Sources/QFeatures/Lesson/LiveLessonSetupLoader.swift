@@ -4,9 +4,9 @@ import QDomain
 import QNetwork
 import QData
 
-// The loader behind the lesson cover for the routes that need no session plan: a checkpoint (the server plans it,
-// the skills come from disk), a story chapter (one skill read through) and a remix of picked topics. Any other route
-// goes to `fallback` (the unwired placeholder until standard lessons are wired).
+// The loader behind the lesson cover: a checkpoint (the server plans it, the skills come from disk), a story chapter
+// (one skill read through), a remix of picked topics, saved-words practice, a passed lesson played again (practice) and
+// a cursor lesson (GET /v1/sessions/next, one skill), on the course version actually on disk (Android LessonViewModel).
 
 /// Why a route could not be turned into a lesson.
 public enum LessonLoadError: Error, Equatable, Sendable {
@@ -17,6 +17,8 @@ public enum LessonLoadError: Error, Equatable, Sendable {
     case courseVersionMismatch
     /// The plan names a course version the device doesn't have, even after a refresh.
     case courseUpdated
+    /// The plan is for a newer version than the one on the device and that version has none of the planned lessons.
+    case needsCourseUpdate
     /// A lesson, story or checkpoint holds an exercise this build can't play (a type it doesn't know, or a listening exercise with no recording). A submitted lesson needs every ordinal answered, so it is declined, not skipped.
     case unplayable
 }
@@ -26,35 +28,61 @@ extension LessonLoadError: LocalizedError {
         switch self {
         case .courseUpdated: return "This Parsle was updated. Reopen it to continue."
         case .unplayable: return unplayableLessonMessage
+        case .needsCourseUpdate: return needsCourseUpdateMessage
         default: return nil
         }
     }
 }
+
+/// Android NEEDS_COURSE_UPDATE.
+public let needsCourseUpdateMessage = "This opens once your course update has downloaded."
 
 /// Course files the loader reads, as closures so tests need no disk.
 public struct LessonContentSource: Sendable {
     public var skill: @Sendable (_ course: CourseRef, _ unitKey: String, _ skillKey: String) throws -> SkillArtifact?
     public var skillAtPath: @Sendable (_ course: CourseRef, _ path: String) throws -> SkillArtifact?
     public var themes: @Sendable (_ course: CourseRef) throws -> ThemeLibraryData?
+    /// Whether every file of that version is on disk.
+    public var isDownloaded: @Sendable (_ course: CourseRef) -> Bool
+    /// The newest complete version of a course below a version, or nil.
+    public var newestDownloaded: @Sendable (_ code: String, _ below: Int) -> CourseRef?
 
     public init(
         skill: @escaping @Sendable (CourseRef, String, String) throws -> SkillArtifact?,
         skillAtPath: @escaping @Sendable (CourseRef, String) throws -> SkillArtifact?,
-        themes: @escaping @Sendable (CourseRef) throws -> ThemeLibraryData?
+        themes: @escaping @Sendable (CourseRef) throws -> ThemeLibraryData?,
+        isDownloaded: @escaping @Sendable (CourseRef) -> Bool = { _ in true },
+        newestDownloaded: @escaping @Sendable (String, Int) -> CourseRef? = { _, _ in nil }
     ) {
         self.skill = skill
         self.skillAtPath = skillAtPath
         self.themes = themes
+        self.isDownloaded = isDownloaded
+        self.newestDownloaded = newestDownloaded
     }
 
     public static func reader(_ reader: CourseContentReader) -> LessonContentSource {
         return LessonContentSource(
             skill: { course, unitKey, skillKey in try reader.skill(course, unitKey: unitKey, skillKey: skillKey) },
             skillAtPath: { course, path in try reader.skill(course, path: path) },
-            themes: { course in try reader.themeLibrary(course) }
+            themes: { course in try reader.themeLibrary(course) },
+            isDownloaded: { course in reader.isDownloaded(course) },
+            newestDownloaded: { code, version in reader.newestDownloaded(code: code, below: version) }
         )
     }
+
+    /// The version a lesson plays from (Android BootstrapRepository.contentCourse): the pin when it is downloaded, else
+    /// the newest complete older version, else the pin.
+    public func contentCourse(_ pinned: CourseRef) -> CourseRef {
+        if isDownloaded(pinned) { return pinned }
+        return newestDownloaded(pinned.code, pinned.version) ?? pinned
+    }
 }
+
+/// The cursor's plan for a course at a position (`LessonRepository.plan`, offline falling back to the position).
+public typealias SessionPlanFunction = @Sendable (_ course: CourseRef, _ position: PositionRef?) async throws -> SessionPlanResponse
+/// One lesson's plan (`LessonRepository.deepDivePlan`); nil when the server doesn't know it.
+public typealias LessonPlanFunction = @Sendable (_ course: CourseRef, _ lessonKey: String) async throws -> SessionPlanResponse?
 
 /// Tells the shell that a checkpoint was passed, so it reloads the bootstrap and the path moves on.
 public enum CheckpointRefresh {
@@ -72,9 +100,12 @@ public struct LiveLessonSetupLoader: LessonSetupLoading {
     private let cards: @Sendable (String) async -> [String: CardState]
     private let plan: @Sendable (_ unitKey: String, _ skillKey: String) async throws -> CheckpointPlanResponse
     private let content: LessonContentSource
-    private let fallback: LessonSetupLoading
     private let roughSpots: RoughSpotsSource?
     private let audio: @Sendable (CourseRef) async -> LessonAudio
+    private let position: @Sendable () async -> PositionRef?
+    private let sessionPlan: SessionPlanFunction
+    private let lessonPlan: LessonPlanFunction
+    private let prefs: @Sendable () async -> PrefsSync?
 
     public init(
         course: @escaping @Sendable () async throws -> CourseRef?,
@@ -82,18 +113,35 @@ public struct LiveLessonSetupLoader: LessonSetupLoading {
         cards: @escaping @Sendable (String) async -> [String: CardState],
         plan: @escaping @Sendable (String, String) async throws -> CheckpointPlanResponse,
         content: LessonContentSource,
-        fallback: LessonSetupLoading = UnwiredLessonSetupLoader(),
         roughSpots: RoughSpotsSource? = nil,
-        audio: @escaping @Sendable (CourseRef) async -> LessonAudio = { _ in .none }
+        audio: @escaping @Sendable (CourseRef) async -> LessonAudio = { _ in .none },
+        position: @escaping @Sendable () async -> PositionRef? = { nil },
+        sessionPlan: @escaping SessionPlanFunction = LiveLessonSetupLoader.offlinePlan,
+        lessonPlan: @escaping LessonPlanFunction = LiveLessonSetupLoader.offlineLessonPlan,
+        prefs: @escaping @Sendable () async -> PrefsSync? = { nil }
     ) {
         self.course = course
         self.userId = userId
         self.cards = cards
         self.plan = plan
         self.content = content
-        self.fallback = fallback
         self.roughSpots = roughSpots
         self.audio = audio
+        self.position = position
+        self.sessionPlan = sessionPlan
+        self.lessonPlan = lessonPlan
+        self.prefs = prefs
+    }
+
+    /// The cursor plan with no server: the position's skill, at the course's version.
+    public static let offlinePlan: SessionPlanFunction = { course, position in
+        let skills = position.map { [SkillRef(unitKey: $0.unitKey, skillKey: $0.skillKey)] } ?? []
+        return SessionPlanResponse(courseVersion: course.version, skills: skills, reviewTags: [], newTags: [], prefetchTags: [])
+    }
+
+    /// One lesson's plan with no server: the lesson whole, at the course's version.
+    public static let offlineLessonPlan: LessonPlanFunction = { course, lessonKey in
+        SessionPlanResponse(courseVersion: course.version, skills: [SkillRef(unitKey: nil, skillKey: lessonKey)], reviewTags: [], newTags: [], prefetchTags: [])
     }
 
     /// The production loader: course files and the card mirror under Application Support/content (where the downloader and the submit pipeline keep them).
@@ -102,6 +150,8 @@ public struct LiveLessonSetupLoader: LessonSetupLoading {
         clientHeader: String,
         store: SessionStore,
         pinnedCourse: @escaping @Sendable () async throws -> CourseRef?,
+        position: @escaping @Sendable () async -> PositionRef? = { nil },
+        prefs: @escaping @Sendable () async -> PrefsSync? = { nil },
         preferredVoice: @escaping @Sendable (_ courseCode: String) async -> String? = { _ in nil }
     ) -> LiveLessonSetupLoader {
         let client = ApiClient(baseURL: baseURL, clientHeader: clientHeader, store: store)
@@ -110,6 +160,7 @@ public struct LiveLessonSetupLoader: LessonSetupLoading {
         let files = FileContentStore(root: support.appendingPathComponent("content", isDirectory: true))
         let cardStore = CardStateStore(store: files)
         let checkpoints = CheckpointRepository(client: client)
+        let lessons = LessonRepository(client: client)
         let reader = CourseContentReader(store: files)
         return LiveLessonSetupLoader(
             course: pinnedCourse,
@@ -124,7 +175,11 @@ public struct LiveLessonSetupLoader: LessonSetupLoading {
                 return LessonAudio(
                     lexemes: lexemes, voices: index?.voices.map { $0.id } ?? [],
                     preferredVoice: await preferredVoice(found.code), speakers: index?.speakers ?? [])
-            }
+            },
+            position: position,
+            sessionPlan: { found, at in try await lessons.plan(course: found, position: at) },
+            lessonPlan: { found, key in try await lessons.deepDivePlan(course: found, lessonKey: key) },
+            prefs: prefs
         )
     }
 
@@ -132,13 +187,17 @@ public struct LiveLessonSetupLoader: LessonSetupLoading {
         if route.checkpoint { return try await checkpointSetup(route) }
         if route.isRemix { return try await remixSetup(route, contents: route.remixContents ?? .all) }
         if let refs = route.exerciseRefs { return try await exercisesSetup(refs, pickedVersion: route.exerciseCourseVersion) }
-        if let unitKey = route.unitKey, let found = try await course() {
-            if let skill = try content.skill(found, unitKey, route.skillKey) {
+        guard let pin = try await course() else { throw LessonLoadError.noCourse }
+        let onDisk = content.contentCourse(pin)
+        var tapped: SkillArtifact?
+        if let unitKey = route.unitKey {
+            tapped = try content.skill(onDisk, unitKey, route.skillKey)
+            if let skill = tapped {
                 switch skill.category {
                 case .story:
-                    return await storySetup(course: found, unitKey: unitKey, skillKey: route.skillKey, skill: skill)
+                    return await storySetup(course: onDisk, unitKey: unitKey, skillKey: route.skillKey, skill: skill)
                 case .listening:
-                    return await listeningSetup(course: found, unitKey: unitKey, skillKey: route.skillKey, skill: skill)
+                    return await listeningSetup(course: onDisk, unitKey: unitKey, skillKey: route.skillKey, skill: skill)
                 case .unknown:
                     // A category added after this build: declined, never opened as a story or a standard lesson.
                     throw LessonLoadError.unplayable
@@ -147,21 +206,126 @@ public struct LiveLessonSetupLoader: LessonSetupLoading {
                 }
             }
         }
-        return try await fallback.setup(for: route)
+        if route.practice {
+            guard let unitKey = route.unitKey, let skill = tapped else { throw LessonLoadError.contentMissing }
+            return await practiceSetup(course: onDisk, unitKey: unitKey, skillKey: route.skillKey, skill: skill)
+        }
+        return try await plannedSetup(route, pin: pin, onDisk: onDisk)
     }
 
-    public func serverPrefs() async -> LessonServerPrefs { await fallback.serverPrefs() }
+    public func serverPrefs() async -> LessonServerPrefs {
+        guard let sync = await prefs() else { return LessonServerPrefs() }
+        return await LessonServerPrefsSync.read(sync)
+    }
 
     /// The pinned course's lexemes and voice order, when it is the lesson's course.
     public func lessonAudio(courseCode: String) async -> LessonAudio {
         guard let found = try? await course(), found.code == courseCode else { return .none }
         return await audio(found)
     }
-    public func saveScriptMode(_ mode: ScriptMode) async { await fallback.saveScriptMode(mode) }
+    public func saveScriptMode(_ mode: ScriptMode) async {
+        guard let sync = await prefs() else { return }
+        await LessonServerPrefsSync.saveScriptMode(mode, sync: sync)
+    }
 
     private func cardsForUser() async -> [String: CardState] {
         guard let id = await userId(), !id.isEmpty else { return [:] }
         return await cards(id)
+    }
+
+    /// A passed lesson again (Android PRACTICE): the tapped skill whole, from the version on disk; nothing is submitted.
+    private func practiceSetup(course found: CourseRef, unitKey: String, skillKey: String, skill: SkillArtifact) async -> LessonSetup {
+        let held = await cardsForUser()
+        let ref = SkillRef(unitKey: unitKey, skillKey: skillKey)
+        return LessonSetup(
+            courseCode: found.code,
+            courseVersion: found.version,
+            instances: buildInstances(skills: [(ref: ref, skill: skill)], cards: held),
+            exerciseCountBySkill: [skillKey: skill.exercises.count],
+            practice: true
+        )
+    }
+
+    /// A cursor lesson (Android CURSOR: GET /v1/sessions/next, one skill: the tapped one if planned, else the first) or a
+    /// stowed lesson's retry (Android DEEP_DIVE: GET /v1/sessions/for-lesson). Played from the version the plan names, or
+    /// meanwhile from an older one on disk and submitted under it (Android load: alignedCourse / olderContent / playableFrom).
+    private func plannedSetup(_ route: LessonRoute, pin: CourseRef, onDisk: CourseRef) async throws -> LessonSetup? {
+        let planned: SessionPlanResponse
+        var refs: [SkillRef]
+        if route.stowedRetry {
+            guard let response = try await lessonPlan(onDisk, route.skillKey) else { throw LessonLoadError.contentMissing }
+            planned = response
+            refs = response.skills
+        } else {
+            // With no position known (offline, no bootstrap) the tapped skill stands in, so the offline plan plays it.
+            var at = await position()
+            if at == nil, let unitKey = route.unitKey { at = PositionRef(unitKey: unitKey, skillKey: route.skillKey) }
+            planned = try await sessionPlan(onDisk, at)
+            if let match = planned.skills.first(where: { $0.skillKey == route.skillKey }) {
+                refs = [match]
+            } else {
+                refs = Array(planned.skills.prefix(1))
+            }
+        }
+        if refs.isEmpty { return nil }
+        let aligned = try await alignedCourse(onDisk: onDisk, pin: pin, plannedVersion: planned.courseVersion)
+        let found = aligned.course
+        let older = found.version < planned.courseVersion
+        if older || (!route.stowedRetry && isBehindPin(found, pin: aligned.pin)) {
+            refs = try playable(refs, in: found, route: route)
+            if refs.isEmpty { throw LessonLoadError.needsCourseUpdate }
+        }
+        var skills: [(ref: SkillRef, skill: SkillArtifact)] = []
+        var counts: [String: Int] = [:]
+        for ref in refs {
+            guard let unitKey = ref.unitKey ?? (ref.skillKey == route.skillKey ? route.unitKey : nil),
+                  let skill = try content.skill(found, unitKey, ref.skillKey) else { throw LessonLoadError.contentMissing }
+            skills.append((ref: SkillRef(unitKey: unitKey, skillKey: ref.skillKey), skill: skill))
+            counts[ref.skillKey] = skill.exercises.count
+        }
+        let held = await cardsForUser()
+        return LessonSetup(
+            courseCode: found.code,
+            courseVersion: found.version,
+            instances: buildInstances(skills: skills, cards: held),
+            exerciseCountBySkill: counts
+        )
+    }
+
+    /// The course a planned lesson plays, which must be the version it submits under (Android alignedCourse, then
+    /// olderContent): the version on disk when the plan names it; else the pin re-read once, if its content on disk now is
+    /// that version; else an older version on disk to play meanwhile; else the learner is told the course was updated.
+    /// Also returns the latest pin read.
+    private func alignedCourse(onDisk: CourseRef, pin: CourseRef, plannedVersion: Int) async throws -> (course: CourseRef, pin: CourseRef) {
+        if onDisk.version == plannedVersion { return (onDisk, pin) }
+        var latest = pin
+        if let refreshed = try? await course(), refreshed.code == pin.code {
+            latest = refreshed
+            let current = content.contentCourse(refreshed)
+            if current.version == plannedVersion && content.isDownloaded(current) { return (current, latest) }
+        }
+        let current = content.contentCourse(latest)
+        if current.code == onDisk.code && current.version < plannedVersion && content.isDownloaded(current) {
+            return (current, latest)
+        }
+        throw LessonLoadError.courseUpdated
+    }
+
+    /// Whether the pin is a newer version of this course than the one being played.
+    private func isBehindPin(_ found: CourseRef, pin: CourseRef) -> Bool {
+        return pin.code == found.code && pin.version > found.version
+    }
+
+    /// The planned lessons an older version can play (Android playableFrom): a cursor lesson plays the one tapped, since
+    /// the cursor may have moved to a lesson this version lacks; otherwise the planned ones it has.
+    private func playable(_ refs: [SkillRef], in found: CourseRef, route: LessonRoute) throws -> [SkillRef] {
+        if !route.stowedRetry, let unitKey = route.unitKey, try content.skill(found, unitKey, route.skillKey) != nil {
+            return [SkillRef(unitKey: unitKey, skillKey: route.skillKey)]
+        }
+        return try refs.filter { ref in
+            guard let unitKey = ref.unitKey ?? (ref.skillKey == route.skillKey ? route.unitKey : nil) else { return false }
+            return try content.skill(found, unitKey, ref.skillKey) != nil
+        }
     }
 
     private func checkpointSetup(_ route: LessonRoute) async throws -> LessonSetup? {
