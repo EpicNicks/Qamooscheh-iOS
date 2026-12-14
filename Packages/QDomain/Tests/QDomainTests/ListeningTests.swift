@@ -110,4 +110,11 @@ final class ListeningCandidatesTests: XCTestCase {
         let audio: AudioMap = ["b": ["b.mp3", "b2.mp3"], "a": ["a.mp3"]]
         XCTAssertEqual(Listening.candidates(audio), ["a.mp3", "b.mp3"])
     }
+
+    func testUnderATenthOfTheVolumeIsLowMutedIncluded() {
+        XCTAssertTrue(Listening.isLowVolume(0))
+        XCTAssertTrue(Listening.isLowVolume(0.09))
+        XCTAssertFalse(Listening.isLowVolume(0.10))
+        XCTAssertFalse(Listening.isLowVolume(1))
+    }
 }

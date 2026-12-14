@@ -8,6 +8,12 @@ public enum Listening {
     /// A recording can be played this many times in one showing.
     public static let maxPlays = 3
 
+    /// Under this share of the maximum media volume, a listening play warns first (features.yaml listening-low-volume-warning).
+    public static let lowVolumeFraction: Float = 0.10
+
+    /// Whether `volume` (0...1) is low enough to warn before a listening play.
+    public static func isLowVolume(_ volume: Float) -> Bool { return volume < lowVolumeFraction }
+
     /// The line shown when extra plays, not a retry, priced the answer down.
     public static let extraPlaysNote = "You played it more than once"
 

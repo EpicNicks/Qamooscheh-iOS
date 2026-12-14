@@ -37,6 +37,8 @@ public struct LessonDependencies {
     public var saveScriptMode: (ScriptMode) -> Void
     /// Plays the lesson's recordings (prompts, answers, tiles, listening); nil leaves every play button doing nothing.
     public var recordings: RecordingPlaying?
+    /// Whether the media volume is too low to hear a listening play; nil never warns.
+    public var mediaVolume: MediaVolumeReading?
     /// Which recording to play: the course's lexemes and voice order. There is no text-to-speech.
     public var audio: LessonAudio
     public var courseHints: [String: WordHint]
@@ -72,6 +74,7 @@ public struct LessonDependencies {
         effects: FeedbackEffects? = nil,
         sendReport: ((SubmitExerciseReportRequest) async throws -> Void)? = nil,
         recordings: RecordingPlaying? = nil,
+        mediaVolume: MediaVolumeReading? = nil,
         audio: LessonAudio = .none,
         now: @escaping () -> Date = { Date() },
         submitCheckpoint: CheckpointSubmitFunction? = nil,
@@ -92,6 +95,7 @@ public struct LessonDependencies {
         self.savePrefs = savePrefs
         self.saveScriptMode = saveScriptMode
         self.recordings = recordings
+        self.mediaVolume = mediaVolume
         self.audio = audio
         self.courseHints = courseHints
         self.onFeedback = onFeedback
@@ -108,6 +112,14 @@ public struct LessonDependencies {
 public enum PlaceholderGraderSource {
     public static var grader: Grader? { nil }
     public static var gradingOnDevice: Bool { false }
+}
+
+/// The low-volume warning's two dialogs (features.yaml listening-low-volume-warning, listening-low-volume-ignore).
+public enum VolumeWarning: Equatable {
+    /// "Your volume seems to be low. Raise it?" with the volume slider, Ok and Ignore.
+    case low
+    /// "Ignore low volume warning?": Ignore, or Ignore for rest of this lesson.
+    case ignoreHowLong
 }
 
 public enum LessonPhase: Equatable {
@@ -151,6 +163,8 @@ public final class LessonSession: ObservableObject {
     @Published public private(set) var listenPlaying = false
     /// The last listening play could not be loaded or broke off; it was not counted.
     @Published public private(set) var listenFailed = false
+    /// The low-volume warning on screen, if any (features.yaml listening-low-volume-warning). No play starts while it is up.
+    @Published public private(set) var volumeWarning: VolumeWarning?
     /// A bumped value re-creates the exercise views, so a retry of the same exercise starts fresh.
     @Published public private(set) var exerciseRound = 0
     /// Each story line's first answer, right or not, by ordinal: the transcript's marks.
@@ -160,6 +174,10 @@ public final class LessonSession: ObservableObject {
     /// Why the last checkpoint submit failed; the answers are kept and the learner can try again.
     @Published public private(set) var checkpointError: String?
 
+    /// "Ignore": the next listening play goes through without the warning.
+    private var volumeIgnoredOnce = false
+    /// "Ignore for rest of this lesson": no warning until this lesson ends.
+    private var volumeIgnoredForLesson = false
     private var keyboardMethod: InputMethod?
     private var shownAt: Date
     private var finishing = false
@@ -646,9 +664,60 @@ public final class LessonSession: ObservableObject {
 
     // MARK: Audio
 
+    /// Presses the listening ready screen's button (features.yaml listening-ready-screen): the question's first play, at
+    /// normal speed, and the question shows. At low volume the warning shows instead and nothing is pressed.
+    public func startListening() {
+        guard review == nil, phase == .active, let current = engine.state.current, current.awaitingFirstPlay, !listenPlaying else { return }
+        guard volumeAllowsPlay() else { return }
+        engine.startListening(key: current.key)
+        if setup.checkpoint == nil { activeDraft.save(engine.state) }
+        playListen(slow: false)
+    }
+
     /// Plays the current listening exercise's recording (Backend#44): only the recording, never speech, and slow replays count too.
     /// A play is charged when the take finishes; one that fails or is cut off costs nothing. Does nothing while a take runs or once the three are used.
+    /// At low volume the warning shows instead.
     public func playListening(slow: Bool) {
+        guard review == nil, phase == .active, let current = engine.state.current, current.listening, current.playsLeft > 0, !listenPlaying else { return }
+        guard volumeAllowsPlay() else { return }
+        playListen(slow: slow)
+    }
+
+    /// Whether a listening play may start now; if not, the low-volume warning is up.
+    private func volumeAllowsPlay() -> Bool {
+        if volumeIgnoredForLesson { return true }
+        if volumeIgnoredOnce {
+            volumeIgnoredOnce = false
+            return true
+        }
+        guard let volume = deps.mediaVolume, volume.isLow else { return true }
+        volumeWarning = .low
+        return false
+    }
+
+    /// "Ok": closes the warning at whatever level the slider was left (iOS can't set the volume). Doesn't play: the
+    /// learner taps play again, and while the volume is still low that tap asks again.
+    public func confirmLowVolume() { volumeWarning = nil }
+
+    /// "Ignore": asks for how long.
+    public func ignoreLowVolume() { volumeWarning = .ignoreHowLong }
+
+    /// "Ignore" in the second dialog: the next play tap goes through, then the warning is back.
+    public func ignoreLowVolumeOnce() {
+        volumeIgnoredOnce = true
+        volumeWarning = nil
+    }
+
+    /// "Ignore for rest of this lesson".
+    public func ignoreLowVolumeForLesson() {
+        volumeIgnoredForLesson = true
+        volumeWarning = nil
+    }
+
+    /// Closed without a choice (tapped outside): nothing changes.
+    public func dismissVolumeWarning() { volumeWarning = nil }
+
+    private func playListen(slow: Bool) {
         guard review == nil, phase == .active, let current = engine.state.current, current.listening, let player = deps.recordings else { return }
         let choice = deps.audio.choice(speaker: current.exercise.speaker)
         let paths = Recordings.recordingCandidates(current.exercise.promptAudio, choice: choice).filter {

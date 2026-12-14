@@ -27,6 +27,7 @@ public struct LessonScreen: View {
     @ObservedObject private var session: LessonSession
     private let onExit: () -> Void
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The report form for the exercise still being asked is open.
     @State private var reportingAsked = false
     @Environment(\.lessonBackLabel) private var backLabel
@@ -39,6 +40,7 @@ public struct LessonScreen: View {
     public var body: some View {
         let p = screenPalette(colorScheme)
         let leaving = session.confirmingLeave && (session.phase == .active || session.phase == .checkpointReady)
+        let volumeWarning = session.phase == .active && !leaving ? session.volumeWarning : nil
         let exit: () -> Void = { session.leave(); onExit() }
         ZStack {
             Color(argb: p.bg).ignoresSafeArea()
@@ -77,13 +79,23 @@ public struct LessonScreen: View {
                 }
             }
             // The dialog is the only thing VoiceOver can reach while it is up.
-            .accessibilityHidden(leaving)
+            .accessibilityHidden(leaving || volumeWarning != nil)
             if leaving {
                 if session.setup.isCheckpoint {
                     LeaveCheckpointModal(onKeepGoing: { session.confirmingLeave = false }, onLeave: exit)
                 } else {
                     SkipLessonModal(onKeepGoing: { session.confirmingLeave = false }, onLeave: exit)
                 }
+            }
+            if let warning = volumeWarning {
+                VolumeWarningDialog(
+                    warning: warning,
+                    onOk: { session.confirmLowVolume() },
+                    onIgnore: { session.ignoreLowVolume() },
+                    onIgnoreOnce: { session.ignoreLowVolumeOnce() },
+                    onIgnoreForLesson: { session.ignoreLowVolumeForLesson() },
+                    onDismiss: { session.dismissVolumeWarning() }
+                )
             }
         }
         .environment(\.lessonTextLook, session.textLook)
@@ -140,61 +152,96 @@ public struct LessonScreen: View {
     @ViewBuilder
     private func sessionView(_ p: AppPalette) -> some View {
         if let instance = session.instance {
+            // A listening question opens on its ready screen until the first play is pressed (features.yaml listening-ready-screen).
+            let ready = session.review == nil && instance.awaitingFirstPlay
             VStack(spacing: 0) {
                 topBar(p)
-                ScrollView {
-                    VStack(alignment: .leading, spacing: Spacing.standard.s3) {
-                        if let summary = session.setup.checkpointSummary {
-                            Text(summary)
-                                .font(.system(size: 13))
-                                .foregroundColor(Color(argb: p.textMuted))
-                        }
-                        if session.showsSyncNote {
-                            Text(LessonScreenLogic.syncNote)
-                                .font(.system(size: 13))
-                                .foregroundColor(Color(argb: p.textMuted))
-                        }
-                        if let chapter = session.setup.story {
-                            StoryTranscriptView(chapter: chapter, upTo: instance.ordinal, results: session.storyResults)
-                        }
-                        // Report the exercise still being asked (Android Session's "Report"): a bad recording shows before any answer.
-                        if session.askedReportForm != nil {
-                            HStack {
-                                Spacer()
-                                Button("Report") { reportingAsked = true }
-                                    .foregroundColor(Color(argb: p.textMuted))
-                            }
-                        }
-                        if instance.listening && session.review == nil {
-                            ListenPrompt(
-                                playsLeft: instance.playsLeft,
-                                locked: session.listenPlaying,
-                                failed: session.listenFailed,
-                                onPlay: { session.playListening(slow: false) },
-                                onPlaySlow: { session.playListening(slow: true) }
-                            )
-                        } else {
-                            ExercisePrompt(
-                                exercise: instance.exercise,
-                                courseCode: session.courseCode,
-                                canPlay: session.canPlayPrompt,
-                                onPlay: { session.playPrompt(slow: false) },
-                                onPlaySlow: { session.playPrompt(slow: true) }
-                            )
-                        }
-                        exerciseBody(instance)
+                ZStack {
+                    if ready {
+                        ListenReadyView(
+                            completed: session.state.completedCount,
+                            paysXp: !session.state.practice && !session.setup.isCheckpoint,
+                            onPlay: { session.startListening() }
+                        )
+                        .transition(readyTransition)
+                    } else {
+                        questionView(p, instance)
+                            .transition(questionTransition)
                     }
-                    .padding(.horizontal, Spacing.standard.s3)
-                    .frame(maxWidth: 640)
-                    .frame(maxWidth: .infinity)
                 }
-                bottomArea(p)
+                .frame(maxHeight: .infinity)
+                .animation(reduceMotion ? .easeInOut(duration: 0.2) : .easeOut(duration: 0.3), value: ready)
             }
             .sheet(isPresented: $reportingAsked) {
                 if let form = session.askedReportForm {
                     ReportIssueHost(form: form, onClose: { reportingAsked = false })
                 }
             }
+        }
+    }
+
+    /// The ready button shrinks off towards the question's own play button; a fade under Reduce Motion.
+    private var readyTransition: AnyTransition {
+        if reduceMotion { return .opacity }
+        return .asymmetric(insertion: .opacity, removal: .scale(scale: 0.43, anchor: UnitPoint(x: 0.12, y: 0.12)).combined(with: .opacity))
+    }
+
+    /// The question rises in as the ready button leaves.
+    private var questionTransition: AnyTransition {
+        if reduceMotion { return .opacity }
+        return .asymmetric(insertion: .offset(y: 40).combined(with: .opacity), removal: .opacity)
+    }
+
+    @ViewBuilder
+    private func questionView(_ p: AppPalette, _ instance: ExerciseInstance) -> some View {
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: Spacing.standard.s3) {
+                    if let summary = session.setup.checkpointSummary {
+                        Text(summary)
+                            .font(.system(size: 13))
+                            .foregroundColor(Color(argb: p.textMuted))
+                    }
+                    if session.showsSyncNote {
+                        Text(LessonScreenLogic.syncNote)
+                            .font(.system(size: 13))
+                            .foregroundColor(Color(argb: p.textMuted))
+                    }
+                    if let chapter = session.setup.story {
+                        StoryTranscriptView(chapter: chapter, upTo: instance.ordinal, results: session.storyResults)
+                    }
+                    // Report the exercise still being asked (Android Session's "Report"): a bad recording shows before any answer.
+                    if session.askedReportForm != nil {
+                        HStack {
+                            Spacer()
+                            Button("Report") { reportingAsked = true }
+                                .foregroundColor(Color(argb: p.textMuted))
+                        }
+                    }
+                    if instance.listening && session.review == nil {
+                        ListenPrompt(
+                            playsLeft: instance.playsLeft,
+                            locked: session.listenPlaying,
+                            failed: session.listenFailed,
+                            onPlay: { session.playListening(slow: false) },
+                            onPlaySlow: { session.playListening(slow: true) }
+                        )
+                    } else {
+                        ExercisePrompt(
+                            exercise: instance.exercise,
+                            courseCode: session.courseCode,
+                            canPlay: session.canPlayPrompt,
+                            onPlay: { session.playPrompt(slow: false) },
+                            onPlaySlow: { session.playPrompt(slow: true) }
+                        )
+                    }
+                    exerciseBody(instance)
+                }
+                .padding(.horizontal, Spacing.standard.s3)
+                .frame(maxWidth: 640)
+                .frame(maxWidth: .infinity)
+            }
+            bottomArea(p)
         }
     }
 
