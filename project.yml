@@ -34,6 +34,9 @@ targets:
     settings:
       base:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        # Keep ObjC category-only members of static package archives (AppAuth's OIDAuthorizationService+IOS):
+        # without it Google sign-in crashes with "unrecognized selector" when it presents.
+        OTHER_LDFLAGS: ["$(inherited)", "-ObjC"]
         GENERATE_INFOPLIST_FILE: "YES"
         # Google keys and the URL scheme (INFOPLIST_KEY_ cannot express CFBundleURLTypes); merged with the generated plist.
         INFOPLIST_FILE: App/Info.plist

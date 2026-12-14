@@ -20,7 +20,10 @@ let package = Package(
                 "QDesign", "QFeatures",
                 .product(name: "GoogleSignIn", package: "GoogleSignIn-iOS"),
             ],
-            path: "App/Sources"
+            path: "App/Sources",
+            // SwiftPM links AppAuth as a static archive; without -ObjC the linker drops category-only members such as
+            // OIDAuthorizationService+IOS, and Google sign-in dies with "unrecognized selector" when it presents.
+            linkerSettings: [.unsafeFlags(["-Xlinker", "-ObjC"])]
         ),
     ]
 )
