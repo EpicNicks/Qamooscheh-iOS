@@ -21,6 +21,13 @@ public struct PathServices: @unchecked Sendable {
     public var rollForwardPreview: @Sendable (_ courseCode: String, _ toVersion: Int) async throws -> RollForwardPreviewResponse
     /// Downloads the offered version, then POST /v1/courses/{code}/roll-forward; returns the new bootstrap.
     public var applyUpdate: @Sendable (_ courseCode: String, _ offer: ContentUpdateOffer, _ onProgress: @escaping @Sendable (DownloadProgress) -> Void) async throws -> BootstrapResponse
+    /// The newest version of a course below a version that can be opened on the device, or nil.
+    public var newestDownloaded: @Sendable (_ code: String, _ below: Int) -> CourseRef?
+    /// The learner's download choices and the background download that keeps the device in line with them; nil in
+    /// previews and tests that don't exercise them.
+    public var offline: OfflineDownloads?
+    /// What the connection costs now (updates download silently on Wi-Fi only).
+    public var network: @Sendable () -> NetworkKind
 
     public init(
         repository: PathRepository,
@@ -30,8 +37,14 @@ public struct PathServices: @unchecked Sendable {
         stow: StowService,
         flushQueue: @escaping @Sendable (String) async -> Void,
         rollForwardPreview: @escaping @Sendable (String, Int) async throws -> RollForwardPreviewResponse,
-        applyUpdate: @escaping @Sendable (String, ContentUpdateOffer, @escaping @Sendable (DownloadProgress) -> Void) async throws -> BootstrapResponse
+        applyUpdate: @escaping @Sendable (String, ContentUpdateOffer, @escaping @Sendable (DownloadProgress) -> Void) async throws -> BootstrapResponse,
+        newestDownloaded: @escaping @Sendable (String, Int) -> CourseRef? = { _, _ in nil },
+        offline: OfflineDownloads? = nil,
+        network: @escaping @Sendable () -> NetworkKind = { .unknown }
     ) {
+        self.newestDownloaded = newestDownloaded
+        self.offline = offline
+        self.network = network
         self.repository = repository
         self.themeIndex = themeIndex
         self.isDownloaded = isDownloaded
@@ -76,6 +89,9 @@ public struct PathServices: @unchecked Sendable {
         let diskStore = (contentStore as? RemoteContentStore)?.diskStore ?? contentStore
         let downloader = CourseDownloader(cdn: CdnClient(baseURL: cdnBaseURL), store: diskStore)
         let updater = ContentUpdater(downloader: downloader)
+        let offline = OfflineDownloads(downloader: downloader, choices: UserDefaultsDownloadChoiceStore())
+        // Start watching the connection now, so the first bootstrap already knows whether it is on Wi-Fi.
+        _ = currentNetworkKind()
 
         return PathServices(
             repository: repository,
@@ -105,7 +121,10 @@ public struct PathServices: @unchecked Sendable {
                 })
                 guard let bootstrap = rolled.bootstrap else { throw URLError(.badServerResponse) }
                 return bootstrap
-            })
+            },
+            newestDownloaded: { code, version in reader.newestDownloaded(code: code, below: version) },
+            offline: offline,
+            network: { currentNetworkKind() })
     }
 }
 
@@ -229,4 +248,13 @@ public extension CourseContentReader {
         }
         return inputs
     }
+}
+
+/// The system's connection cost; unknown where the Network framework isn't available.
+func currentNetworkKind() -> NetworkKind {
+    #if canImport(Network)
+    return SystemNetworkCost.shared.current()
+    #else
+    return .unknown
+    #endif
 }
