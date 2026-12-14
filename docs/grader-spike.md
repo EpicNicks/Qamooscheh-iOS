@@ -2,7 +2,7 @@
 
 **Decision (user, 2026-10-17): the shipping runtime is JavaScriptCore.** The hidden WKWebView runtime stays implemented as the fallback behind the `Grader` protocol (`FallbackGrader`); no production default is wired in this spike. Open risk: JavaScriptCore could not start on the macOS runner (no wasm SIMD) and has only been measured on the iOS simulator, so it needs a real-device check before it is relied on.
 
-Artifact: `fa` browser grader **v107** from `cdn.parsling.com`, manifest sha256 `291fe788be8eb004551b2bad53857fbbad3f14bd16696a0ad86528915d313e5d`, every file verified against its manifest (`Packages/QGrader/scripts/fetch-grader.mjs`, `GraderBundle.verify()` test). Bundled in `Packages/QGrader/Sources/QGrader/Resources/grader/fa/v107/`. It replaced v98 (sha256 `9615b4d9…`, the build this spike measured) to add `xpBase`, `xpReasons` and `xpLines` to every response; the results below are from v98.
+Artifact: `fa` browser grader **v107** from `cdn.parsling.com`, manifest sha256 `291fe788be8eb004551b2bad53857fbbad3f14bd16696a0ad86528915d313e5d`, every file verified against its manifest (`Packages/QGrader/scripts/fetch-grader.mjs`, `GraderBundle.verify()` test). Bundled in `Packages/QGrader/Sources/QGrader/Resources/grader/fa/v107/`. It replaced v98 (sha256 `9615b4d9...`, the build this spike measured) to add `xpBase`, `xpReasons` and `xpLines` to every response; the results below are from v98.
 Same build as Android/web; shim is Android's `grader-host.js` (JavaScriptCore) or the web's `main.mjs` loaded as an ES module (WKWebView).
 
 Note: the local backend artifacts (`artifacts/grader/fa/browser/v1`) are stale (they fail the backend's own separator and xp vectors), so the latest published CDN build was bundled instead. `ja` is not bundled.
