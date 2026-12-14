@@ -124,6 +124,13 @@ public enum TypeInModel {
         return TypeInShownText(before: String(head), pending: pending ?? "", after: String(tail))
     }
 
+    /// Text as the in-app field draws it: spaces become no-break spaces, one scalar for one, so offsets
+    /// are unchanged. A Text lets trailing spaces hang outside its width, which put the caret against
+    /// the last letter until the next word began (issue #31); a no-break space takes its width.
+    public static func visibleSpaces(_ text: String) -> String {
+        return text.replacingOccurrences(of: " ", with: "\u{00A0}")
+    }
+
     /// The caret (a scalar offset) for a tap `fraction` of the way along the text from its leading edge. Snaps to a letter boundary, so a letter with its vowel marks is never split.
     public static func caretForTap(text: String, fraction: Double) -> Int {
         let chars = Array(text)

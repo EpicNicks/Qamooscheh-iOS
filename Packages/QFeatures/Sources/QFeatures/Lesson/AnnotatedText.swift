@@ -53,10 +53,10 @@ private struct GapKey: LayoutValueKey {
     static let defaultValue = false
 }
 
-/// Flows its subviews in lines, bottom-aligned within a line, right-to-left when `rtl`.
-/// A custom Layout cannot read the layout direction, so the caller passes it.
+/// Flows its subviews in lines, bottom-aligned within a line, from the leading edge. SwiftUI mirrors a
+/// custom Layout's placements in a right-to-left environment, so the words run right to left there by
+/// themselves; placing them from the right as well flipped Persian back to left to right (issue #30).
 struct WordFlowLayout: Layout {
-    var rtl: Bool
     var centered: Bool
     var lineSpacing: CGFloat = 2
 
@@ -69,13 +69,13 @@ struct WordFlowLayout: Layout {
         let natural = list.reduce(CGFloat(0)) { $0 + $1.size.width }
         let width: CGFloat
         if let w = proposal.width, w.isFinite { width = w } else { width = natural }
-        let frames = WordFlowGeometry.frames(items: list, width: width, rtl: rtl, centered: centered, lineSpacing: lineSpacing)
+        let frames = WordFlowGeometry.frames(items: list, width: width, rtl: false, centered: centered, lineSpacing: lineSpacing)
         return CGSize(width: width, height: WordFlowGeometry.height(of: frames))
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         let list = items(subviews)
-        let frames = WordFlowGeometry.frames(items: list, width: bounds.width, rtl: rtl, centered: centered, lineSpacing: lineSpacing)
+        let frames = WordFlowGeometry.frames(items: list, width: bounds.width, rtl: false, centered: centered, lineSpacing: lineSpacing)
         for (i, subview) in subviews.enumerated() {
             let f = frames[i]
             subview.place(at: CGPoint(x: bounds.minX + f.minX, y: bounds.minY + f.minY), anchor: .topLeading, proposal: ProposedViewSize(f.size))
@@ -175,7 +175,7 @@ public struct AnnotatedText: View {
 
     // A reading over every word, a blank one where there's none, so the line doesn't jump.
     private func rubyBody(_ plan: AnnotatedPlan, font: Font, ink: Color, muted: Color, marker: Color, fresh: Color) -> some View {
-        WordFlowLayout(rtl: plan.rtl, centered: plan.centered) {
+        WordFlowLayout(centered: plan.centered) {
             ForEach(plan.runs, id: \.index) { run in
                 runView(run, font: font, ink: ink, muted: muted, marker: marker, fresh: fresh)
             }
