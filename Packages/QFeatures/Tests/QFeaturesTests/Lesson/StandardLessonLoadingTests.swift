@@ -54,7 +54,14 @@ private func makeLoader(
         skillAtPath: { _, _ in nil },
         themes: { _ in nil },
         isDownloaded: { course in downloaded.contains(course.version) },
-        newestDownloaded: { _, below in downloaded.filter { $0 < below }.max().map { ref($0) } }
+        newestDownloaded: { _, below in downloaded.filter { $0 < below }.max().map { ref($0) } },
+        findSkill: { course, skillKey in
+            files.keys.sorted().compactMap { key -> String? in
+                let parts = key.split(separator: "/").map(String.init)
+                guard parts.count == 3, parts[0] == "v\(course.version)", parts[2] == skillKey else { return nil }
+                return parts[1]
+            }.first
+        }
     )
     return LiveLessonSetupLoader(
         course: { pins() },
@@ -168,6 +175,16 @@ final class StandardLessonLoadingTests: XCTestCase {
         let setup = try await loader.setup(for: LessonRoute(unitKey: "u1", skillKey: "b"))
         XCTAssertEqual(setup?.courseVersion, 4)
         XCTAssertEqual(setup?.instances.map { $0.key }, ["u1/b/0", "u1/b/1"])
+    }
+
+    func testOlderVersionFindsTheTappedLessonOnAnotherUnit() async throws {
+        // In v4 lesson b sat on u0; the pin's v5 moved it to u1, which is the unit the route names.
+        let loader = makeLoader(
+            pins: { ref(5) }, files: ["v4/u0/b": lesson("b", count: 3)], downloaded: [4],
+            planned: plan(version: 5, [("u1", "new")]))
+        let setup = try await loader.setup(for: LessonRoute(unitKey: "u1", skillKey: "b"))
+        XCTAssertEqual(setup?.courseVersion, 4)
+        XCTAssertEqual(setup?.instances.map { $0.key }, ["u0/b/0", "u0/b/1", "u0/b/2"])
     }
 
     func testOlderVersionWithoutTheLessonWaitsForTheUpdate() async {

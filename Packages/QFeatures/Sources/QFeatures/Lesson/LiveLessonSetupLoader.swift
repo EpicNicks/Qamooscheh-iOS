@@ -46,19 +46,23 @@ public struct LessonContentSource: Sendable {
     public var isDownloaded: @Sendable (_ course: CourseRef) -> Bool
     /// The newest complete version of a course below a version, or nil.
     public var newestDownloaded: @Sendable (_ code: String, _ below: Int) -> CourseRef?
+    /// The unit a lesson sits on in that version, searching every unit (Android CourseContentReader.findSkill); nil if none.
+    public var findSkill: @Sendable (_ course: CourseRef, _ skillKey: String) throws -> String?
 
     public init(
         skill: @escaping @Sendable (CourseRef, String, String) throws -> SkillArtifact?,
         skillAtPath: @escaping @Sendable (CourseRef, String) throws -> SkillArtifact?,
         themes: @escaping @Sendable (CourseRef) throws -> ThemeLibraryData?,
         isDownloaded: @escaping @Sendable (CourseRef) -> Bool = { _ in true },
-        newestDownloaded: @escaping @Sendable (String, Int) -> CourseRef? = { _, _ in nil }
+        newestDownloaded: @escaping @Sendable (String, Int) -> CourseRef? = { _, _ in nil },
+        findSkill: @escaping @Sendable (CourseRef, String) throws -> String? = { _, _ in nil }
     ) {
         self.skill = skill
         self.skillAtPath = skillAtPath
         self.themes = themes
         self.isDownloaded = isDownloaded
         self.newestDownloaded = newestDownloaded
+        self.findSkill = findSkill
     }
 
     public static func reader(_ reader: CourseContentReader) -> LessonContentSource {
@@ -67,7 +71,15 @@ public struct LessonContentSource: Sendable {
             skillAtPath: { course, path in try reader.skill(course, path: path) },
             themes: { course in try reader.themeLibrary(course) },
             isDownloaded: { course in reader.isDownloaded(course) },
-            newestDownloaded: { code, version in reader.newestDownloaded(code: code, below: version) }
+            newestDownloaded: { code, version in reader.newestDownloaded(code: code, below: version) },
+            findSkill: { course, skillKey in
+                guard let units = try reader.pathUnits(course) else { return nil }
+                for unit in units {
+                    let keys = unit.standardPositions.flatMap { $0.skills.map { $0.skillKey } } + unit.otherSkills.map { $0.skillKey }
+                    if keys.contains(skillKey) { return unit.unitKey }
+                }
+                return nil
+            }
         )
     }
 
@@ -333,15 +345,26 @@ public struct LiveLessonSetupLoader: LessonSetupLoading {
     }
 
     /// The planned lessons an older version can play (Android playableFrom): a cursor lesson plays the one tapped, since
-    /// the cursor may have moved to a lesson this version lacks; otherwise the planned ones it has.
+    /// the cursor may have moved to a lesson this version lacks; otherwise the planned ones it has. A lesson is found on
+    /// any unit of that version (Android findSkill), the named unit first.
     private func playable(_ refs: [SkillRef], in found: CourseRef, route: LessonRoute) throws -> [SkillRef] {
-        if !route.stowedRetry, let unitKey = route.unitKey, try content.skill(found, unitKey, route.skillKey) != nil {
+        if !route.stowedRetry, let unitKey = try unit(of: route.skillKey, preferring: route.unitKey, in: found) {
             return [SkillRef(unitKey: unitKey, skillKey: route.skillKey)]
         }
-        return try refs.filter { ref in
-            guard let unitKey = ref.unitKey ?? (ref.skillKey == route.skillKey ? route.unitKey : nil) else { return false }
-            return try content.skill(found, unitKey, ref.skillKey) != nil
+        var kept: [SkillRef] = []
+        for ref in refs {
+            let named = ref.unitKey ?? (ref.skillKey == route.skillKey ? route.unitKey : nil)
+            if let unitKey = try unit(of: ref.skillKey, preferring: named, in: found) {
+                kept.append(SkillRef(unitKey: unitKey, skillKey: ref.skillKey))
+            }
         }
+        return kept
+    }
+
+    /// The unit `skillKey` sits on in `found`: `preferred` when the lesson is there, else wherever the version has it.
+    private func unit(of skillKey: String, preferring preferred: String?, in found: CourseRef) throws -> String? {
+        if let preferred = preferred, try content.skill(found, preferred, skillKey) != nil { return preferred }
+        return try content.findSkill(found, skillKey)
     }
 
     private func checkpointSetup(_ route: LessonRoute) async throws -> LessonSetup? {
