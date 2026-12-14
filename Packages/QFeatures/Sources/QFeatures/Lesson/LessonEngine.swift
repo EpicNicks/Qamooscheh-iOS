@@ -93,6 +93,26 @@ public struct AnswerOutcome: Equatable, Sendable {
     public var extraPlays: Bool = false
 }
 
+/// `feedback` with its XP reasons for an answer that extra listening plays priced: `extra_plays` in place of the base reason,
+/// then `hint_halved` (keeping the grader's own hint line) when a hint halved it. Android `LessonEngine.answer`.
+func extraPlaysFeedback(_ feedback: AnswerFeedback, priced: Int, xpGained: Int) -> AnswerFeedback {
+    var out = feedback
+    let base = xpForAnswer(feedback.verdict, attempt: priced, usedHint: false)
+    var reasons = [XpReasonText.extraPlaysCode]
+    var lines = [Listening.extraPlaysNote]
+    if xpGained < base {
+        let hintIndex = feedback.xpReasons?.firstIndex(of: "hint_halved")
+        let hintLine = hintIndex.flatMap { i in (feedback.xpLines?.indices.contains(i) ?? false) ? feedback.xpLines?[i] : nil }
+        reasons.append("hint_halved")
+        lines.append(hintLine.flatMap { $0.isEmpty ? nil : $0 } ?? XpReasonCopy.fallbackLine)
+    }
+    out.xp = xpGained
+    out.xpBase = base
+    out.xpReasons = reasons
+    out.xpLines = lines
+    return out
+}
+
 /// The fallback XP for an answer, used only when the grader gave none (an older bundled build). Mirrors the backend AnswerXp, which the grader's `xp` is authoritative over; xp-vectors.json pins the two together. `attempt` is 1-based; `retypeNumber` is 1 for the first correct retype of an exercise.
 public func xpForAnswer(_ verdict: AnswerVerdict, attempt: Int, usedHint: Bool, retype: Bool = false, retypeNumber: Int = 1) -> Int {
     if verdict == .incorrect || verdict == .pending { return 0 }
@@ -197,6 +217,7 @@ public struct LessonState: Codable, Equatable, Sendable {
         // The grader's own XP when it priced the answer, unless extra listening plays raised the price above the attempt it was
         // given (the grader doesn't know the plays); then, and for an older grader, the local table at the priced attempt.
         let useGraderXp = feedback.gradedXp && priced == attempt
+        // No retype is passed, as Android's engine passes none: there is no retype step in the lesson flow yet.
         let xpGained = pending ? 0 : (useGraderXp ? feedback.xp : xpForAnswer(feedback.verdict, attempt: priced, usedHint: usedHint))
         let extraPlays = current.listening && !pending && !wrong && Listening.playedMoreThanOnce(attempt: attempt, plays: current.plays)
 
@@ -209,7 +230,13 @@ public struct LessonState: Codable, Equatable, Sendable {
         if !pending, let attempts = scoredAttempts { next.scoredAttempts = attempts + [LessonAttempt(exerciseKey: current.key, attempt: attempt, verdict: feedback.verdict)] }
         if !firstTry && !pending && !wrong { next.retryPoints = (retryPoints ?? 0) + lessonAttemptCredit(feedback.verdict, attempt: attempt) }
         next.xp = xp + xpGained
-        return AnswerOutcome(state: next, feedback: feedback, attempt: attempt, requeued: requeued, xpGained: xpGained, extraPlays: extraPlays)
+        // Extra plays priced it like a retry, so the grader's reason ("Right first time") is wrong: say extra plays instead,
+        // as Android swaps RETRY for EXTRA_PLAYS. An older grader sent no reasons, and gets no line either way.
+        var shown = feedback
+        if extraPlays && feedback.gradedXp {
+            shown = extraPlaysFeedback(feedback, priced: priced, xpGained: xpGained)
+        }
+        return AnswerOutcome(state: next, feedback: shown, attempt: attempt, requeued: requeued, xpGained: xpGained, extraPlays: extraPlays)
     }
 
     /// The same lesson again from the top: a retake, or practice mode (no credit).
