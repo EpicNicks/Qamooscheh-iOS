@@ -127,4 +127,11 @@ final class UpdateBannerModelTests: XCTestCase {
         guard case .failed = model.state else { return XCTFail("expected failed") }
         XCTAssertNotNil(model.offer)
     }
+
+    // An alert already on screen keeps the content it opened with, so the loading step must not open one.
+    func testConfirmAlertWaitsForThePreview() {
+        XCTAssertFalse(UpdateBannerView.presentsAlert(nil))
+        XCTAssertFalse(UpdateBannerView.presentsAlert(.loading))
+        XCTAssertTrue(UpdateBannerView.presentsAlert(.failed("Couldn't check this update.")))
+    }
 }

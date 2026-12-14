@@ -153,6 +153,32 @@ public actor PrefsSync {
         return try await sync()
     }
 
+    /// An edit kept only if the server takes it (Android `applyPrefs(before)` on a failed save): applied at once like
+    /// `update`, but on any failure to save it (offline, rejected, an error) the cache goes back to what it was before,
+    /// pending only if it was then. A newer edit or a server copy stored meanwhile is left as it is. Returns whether the
+    /// edit was saved; false when prefs were never loaded.
+    @discardableResult
+    public func updateOrRevert(_ change: (inout PrefsResponse) -> Void) async -> Bool {
+        guard let before = load() else { return false }
+        var record = before
+        change(&record.prefs)
+        if record.prefs == before.prefs { return true }
+        record.pending = true
+        record.revision += 1
+        let mine = record.revision
+        store(record)
+        fireApply(record.prefs)
+        let outcome = try? await sync()
+        if case .synced? = outcome { return true }
+        guard var latest = load(), latest.revision == mine else { return false }
+        latest.prefs = before.prefs
+        latest.pending = before.pending
+        latest.revision += 1
+        store(latest)
+        fireApply(latest.prefs)
+        return false
+    }
+
     /// Pushes a pending edit, otherwise pulls. Concurrent callers share one
     /// flight; a caller that joined a flight which pushed an older snapshot
     /// runs another sync so the newer edit is not lost.

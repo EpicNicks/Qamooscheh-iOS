@@ -8,7 +8,7 @@ import QModel
 // answer went wrong. Without a grader the result is pending.
 // Port of web domain/answerFeedback.ts.
 
-public enum AnswerVerdict: String, Equatable, Sendable {
+public enum AnswerVerdict: String, Codable, Equatable, Sendable {
     case correct
     case acceptedWithCorrection = "accepted_with_correction"
     case incorrect
@@ -41,8 +41,11 @@ public struct AnswerFeedback: Equatable, Sendable {
     public var xpReasons: [String]?
     /// The grader's line for each code in `xpReasons`, same order. nil when the grader gave none.
     public var xpLines: [String]?
+    /// Issue #167: on a wrong answer, the grader's nearest accepted answer variant (text and answer-variant index).
+    /// nil otherwise, and when the grader build predates it; `closestAnswerVariant` then falls back on the device's own pick.
+    public var closest: AnswerVariant?
 
-    public init(verdict: AnswerVerdict, note: String?, xp: Int, separators: SeparatorMarks?, xpBase: Int? = nil, xpReasons: [String]? = nil, xpLines: [String]? = nil) {
+    public init(verdict: AnswerVerdict, note: String?, xp: Int, separators: SeparatorMarks?, xpBase: Int? = nil, xpReasons: [String]? = nil, xpLines: [String]? = nil, closest: AnswerVariant? = nil) {
         self.verdict = verdict
         self.note = note
         self.xp = xp
@@ -50,6 +53,7 @@ public struct AnswerFeedback: Equatable, Sendable {
         self.xpBase = xpBase
         self.xpReasons = xpReasons
         self.xpLines = xpLines
+        self.closest = closest
     }
 
     /// True when the grader priced this answer (its response carried xpReasons), so `xp` is authoritative.
@@ -197,6 +201,9 @@ private func graderRequest(_ exercise: GradedExercise, _ submittedText: String, 
     case .typeIn: typeName = "TypeIn"
     case .match: typeName = "Match"
     case .speak: typeName = "Speak"
+    // A listening exercise is graded as type_in (the grader has no listen_type of its own).
+    case .listenType: typeName = "TypeIn"
+    case .unknown: typeName = "Unknown"
     }
     return GraderRequest(
         exerciseType: typeName,
@@ -210,6 +217,12 @@ private func graderRequest(_ exercise: GradedExercise, _ submittedText: String, 
         retype: context.retype,
         retypeNumber: context.retypeNumber
     )
+}
+
+/// The grader's closest answer (issue #167), when it sent a usable one: older builds send neither field.
+private func graderClosestAnswer(_ response: GraderResponse) -> AnswerVariant? {
+    guard let text = response.closestAnswer, !text.isEmpty, let index = response.closestAnswerIndex, index >= 0 else { return nil }
+    return AnswerVariant(index: index, text: text)
 }
 
 /// The feedback for `submittedText` against `exercise`: the verdict and XP from `grader`, plus the note. Without a grader, or when it can't interpret the request, the result is `.pending` (no verdict, no XP; the server grades on submit), as on Android.
@@ -229,8 +242,9 @@ public func checkAnswer(
 
     let verdict = verdictOf(response)
     let xp = response.xp ?? 0
+    let closest = verdict == .incorrect ? graderClosestAnswer(response) : nil
     func feedback(note: String?, separators: SeparatorMarks?) -> AnswerFeedback {
-        return AnswerFeedback(verdict: verdict, note: note, xp: xp, separators: separators, xpBase: response.xpBase, xpReasons: response.xpReasons, xpLines: response.xpLines)
+        return AnswerFeedback(verdict: verdict, note: note, xp: xp, separators: separators, xpBase: response.xpBase, xpReasons: response.xpReasons, xpLines: response.xpLines, closest: closest)
     }
     // Selection-based: a typo is structurally impossible either way, and there is nothing typed to describe.
     if selection { return feedback(note: nil, separators: nil) }

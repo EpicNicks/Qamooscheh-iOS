@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- xtool merges this into the generated Info.plist. Keep in step with the INFOPLIST_KEY_* settings in project.yml and App/Info.plist (dev build values). -->
+<plist version="1.0">
+<dict>
+	<key>CFBundleDisplayName</key>
+	<string>ParsLing Dev</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.1.0</string>
+	<key>CFBundleVersion</key>
+	<string>1</string>
+	<key>NSContactsUsageDescription</key>
+	<string>ParsLing checks your contacts' email addresses, hashed on your device, to find friends who opted in. Contacts are never uploaded or stored.</string>
+	<key>UILaunchScreen</key>
+	<dict/>
+	<key>UISupportedInterfaceOrientations</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+	</array>
+	<key>GIDClientID</key>
+	<string>126971639564-gidlmsg20s81bqtl3qjjhjldvtphg476.apps.googleusercontent.com</string>
+	<key>GIDServerClientID</key>
+	<string>126971639564-d25m03mlekdcte7ajois6u68tj8venqb.apps.googleusercontent.com</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>com.googleusercontent.apps.126971639564-gidlmsg20s81bqtl3qjjhjldvtphg476</string>
+			</array>
+		</dict>
+	</array>
+	<key>UIDeviceFamily</key>
+	<array>
+		<integer>1</integer>
+	</array>
+</dict>
+</plist>

@@ -28,7 +28,6 @@ public struct TypeInExercise: View {
     @Environment(\.colorScheme) private var colorScheme
     @FocusState private var focused: Bool
     @State private var hintShown = false
-    @State private var fieldWidth: CGFloat = 0
     @State private var textWidth: CGFloat = 0
     @ScaledMetric(relativeTo: .title3) private var entrySize: CGFloat = 22
     @ScaledMetric(relativeTo: .title3) private var reviewSize: CGFloat = 20
@@ -115,7 +114,7 @@ public struct TypeInExercise: View {
                 if words.isEmpty {
                     Text(TypeInModel.nothingSubmitted).foregroundColor(Color(argb: p.textMuted))
                 } else {
-                    WordFlowLayout(rtl: rtl, centered: false, lineSpacing: 6) {
+                    WordFlowLayout(centered: false, lineSpacing: 6) {
                         ForEach(0..<words.count, id: \.self) { i in
                             markedWord(words[i], rtl: rtl)
                         }
@@ -203,22 +202,21 @@ public struct TypeInExercise: View {
             HStack(spacing: 0) {
                 Text(leading(shown)).font(font)
                 VirtualCaret(palette: p, height: 28)
-                if !shown.after.isEmpty { Text(shown.after).font(font).foregroundColor(Color(argb: p.text)) }
+                if !shown.after.isEmpty { Text(TypeInModel.visibleSpaces(shown.after)).font(font).foregroundColor(Color(argb: p.text)) }
             }
             .fixedSize()
             .background(GeometryReader { g in Color.clear.preference(key: TypeInTextWidthKey.self, value: g.size.width) })
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .background(GeometryReader { g in Color.clear.preference(key: TypeInFieldWidthKey.self, value: g.size.width) })
         .onPreferenceChange(TypeInTextWidthKey.self) { textWidth = $0 }
-        .onPreferenceChange(TypeInFieldWidthKey.self) { fieldWidth = $0 }
         .contentShape(Rectangle())
         .gesture(
             SpatialTapGesture().onEnded { tap in
                 guard let onCaretTap = onCaretTap, textWidth > 0 else { return }
-                // The tap is in the field's own (physical) coordinates; the text starts at its leading edge.
-                let fromLeading = rtl ? fieldWidth - tap.location.x : tap.location.x
-                let fraction = Double((fromLeading - Spacing.standard.s3) / textWidth)
+                // SwiftUI mirrors local coordinates in a right-to-left environment, so x already runs
+                // from the leading edge, where the text starts; the padding is outside this frame.
+                // Flipping it again sent every tap on short Persian text past the end (issue #32).
+                let fraction = Double(tap.location.x / textWidth)
                 onCaretTap(TypeInModel.caretForTap(text: value, fraction: fraction))
             }
         )
@@ -231,10 +229,10 @@ public struct TypeInExercise: View {
     }
 
     private func leading(_ shown: TypeInShownText) -> AttributedString {
-        var out = AttributedString(shown.before)
+        var out = AttributedString(TypeInModel.visibleSpaces(shown.before))
         out.foregroundColor = Color(argb: p.text)
         if !shown.pending.isEmpty {
-            var pend = AttributedString(shown.pending)
+            var pend = AttributedString(TypeInModel.visibleSpaces(shown.pending))
             pend.foregroundColor = Color(argb: p.textMuted)
             out.append(pend)
         }
@@ -260,11 +258,6 @@ public struct TypeInExercise: View {
 }
 
 private struct TypeInTextWidthKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
-}
-
-private struct TypeInFieldWidthKey: PreferenceKey {
     static var defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }

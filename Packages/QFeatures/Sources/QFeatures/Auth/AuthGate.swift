@@ -41,21 +41,23 @@ struct AuthFlow: View {
     @StateObject private var login: LoginViewModel
     @StateObject private var register: RegisterViewModel
     @State private var showingRegister = false
+    private let google: GoogleSignInProvider?
     /// Returns false when no session was stored after the sign-in.
     private let onSignedIn: () async -> Bool
 
     init(environment: AuthEnvironment, onSignedIn: @escaping () async -> Bool) {
         _login = StateObject(wrappedValue: LoginViewModel(service: environment.service))
         _register = StateObject(wrappedValue: RegisterViewModel(service: environment.service))
+        self.google = environment.google
         self.onSignedIn = onSignedIn
     }
 
     var body: some View {
         Group {
             if showingRegister {
-                RegisterView(viewModel: register, onSignIn: { showingRegister = false })
+                RegisterView(viewModel: register, google: google, onSignIn: { showingRegister = false })
             } else {
-                LoginView(viewModel: login, onCreateAccount: { showingRegister = true })
+                LoginView(viewModel: login, google: google, onCreateAccount: { showingRegister = true })
             }
         }
         .onChange(of: login.state) { _, state in

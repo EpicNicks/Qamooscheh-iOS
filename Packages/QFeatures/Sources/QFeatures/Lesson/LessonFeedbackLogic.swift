@@ -41,6 +41,15 @@ public func revealedAnswerLines(_ exercise: ExerciseArtifact, submittedText: Str
     return closestAnswerFirst(submittedText, exercise.answer)
 }
 
+/// What the Closest answer reveal shows after a wrong answer (issue #167): the closest accepted answer (the grader's,
+/// else the device's pick) first, then the other accepted answers for the "Also accepted" fold. Word bank and match
+/// answers are tokens of one selection, so they show the single closest line, as before.
+public func closestAnswerLines(_ exercise: ExerciseArtifact, feedback: AnswerFeedback, submittedText: String) -> [String] {
+    let closest = closestAnswerVariant(exercise, feedback: feedback, submittedText: submittedText).text
+    if exercise.type == .wordBank || exercise.type == .match { return [closest] }
+    return [closest] + revealedAnswerLines(exercise, submittedText: submittedText).filter { $0 != closest }
+}
+
 /// Match and speak answers are not typed, so the revealed answer also echoes what was submitted.
 public func showsYourAnswer(_ renderType: ExerciseType) -> Bool {
     return renderType == .match || renderType == .speak
@@ -52,6 +61,57 @@ public func yourAnswerLine(_ submittedText: String) -> String {
 
 public func alsoAcceptedTitle(count: Int) -> String {
     return "Also accepted (\(count))"
+}
+
+// MARK: Answer reveals (issue #167)
+
+/// The reveal button's visible label, also the heading over the revealed answer.
+public func answerRevealTitle(_ kind: AnswerRevealKind) -> String {
+    switch kind {
+    case .closest: return "Closest answer"
+    case .textbook: return "Textbook answer"
+    case .informal: return "Informal answer"
+    }
+}
+
+/// The SF Symbol on the reveal button.
+public func answerRevealSymbol(_ kind: AnswerRevealKind) -> String {
+    switch kind {
+    case .closest: return "scope"
+    case .textbook: return "graduationcap"
+    case .informal: return "bubble.left.and.bubble.right"
+    }
+}
+
+/// The reveal button's accessible name: "Show the closest answer" while closed, "Hide the closest answer" while open.
+public func answerRevealAccessibilityLabel(_ kind: AnswerRevealKind, open: Bool) -> String {
+    return (open ? "Hide the " : "Show the ") + answerRevealTitle(kind).lowercased()
+}
+
+/// Whether opening a reveal plays its recording: Textbook and Informal do; Closest doesn't (the play button speaks it).
+public func playsOnReveal(_ kind: AnswerRevealKind) -> Bool {
+    return kind != .closest
+}
+
+/// Whether a reveal's accordion shows a play button beside its header (ledger register-answer-accordions): Closest when
+/// the shown answer can be played; Textbook and Informal when that variant has a recording of its own.
+public func revealShowsPlay(_ reveal: AnswerReveal, exercise: ExerciseArtifact, canPlayAnswer: Bool) -> Bool {
+    switch reveal.kind {
+    case .closest: return canPlayAnswer
+    case .textbook, .informal: return revealRecording(exercise, variantIndex: reveal.variantIndex) != nil
+    }
+}
+
+/// Whether the verdict line keeps the play-answer button: not when a Closest answer card carries it instead.
+public func verdictShowsPlay(_ reveals: [AnswerReveal]) -> Bool {
+    return !reveals.contains { $0.kind == .closest }
+}
+
+/// The reveals shown after tapping `kind`: a tap reveals that answer, a second tap hides it again.
+public func toggledReveals(_ shown: Set<AnswerRevealKind>, _ kind: AnswerRevealKind) -> Set<AnswerRevealKind> {
+    var next = shown
+    if next.contains(kind) { next.remove(kind) } else { next.insert(kind) }
+    return next
 }
 
 // MARK: Report
@@ -67,12 +127,21 @@ public func canSendReport(reasons: Set<ExerciseReportReason>, details: String) -
     return true
 }
 
-/// The report for the answer under review (Android exerciseReport): the exercise and its tags, the
-/// reasons in the form's order, what was graded, how it was shown, its location (all or nothing,
-/// needs a course version >= 1) and the recordings it played. Details go only with "Something else".
+/// The report stage for a verdict shown in the feedback panel: an answer waiting on sync hasn't been marked wrong.
+public func reportStage(_ kind: FeedbackKind) -> ExerciseReportStage {
+    switch kind {
+    case .pending: return .pending
+    case .correct: return .correct
+    case .incorrect: return .incorrect
+    }
+}
+
+/// The report for an exercise, asked or answered (Android exerciseReport): the exercise and its tags, the
+/// reasons in the form's order, what was graded (nil while still asked), how it was shown, its location (all or
+/// nothing, needs a course version >= 1) and the recordings it played. Details go only with "Something else".
 public func exerciseReportRequest(
     instance: ExerciseInstance,
-    submittedText: String,
+    submittedText: String?,
     reasons: Set<ExerciseReportReason>,
     details: String,
     courseVersion: Int?,
@@ -80,33 +149,50 @@ public func exerciseReportRequest(
 ) -> SubmitExerciseReportRequest {
     var located: Int? = nil
     if let version = courseVersion, version >= 1 { located = version }
+    let item = ReportableItem(
+        prompt: instance.exercise.prompt, tags: instance.exercise.tags, renderType: instance.renderType,
+        unitKey: instance.unitKey, skillKey: instance.skillKey, ordinal: instance.ordinal
+    )
+    let context = reportContextFor(item, submittedText: submittedText, courseVersion: located, playedPaths: audioFiles.map { Optional($0) })
     let trimmed = details.trimmingCharacters(in: .whitespacesAndNewlines)
     var detailText: String? = nil
     if reasons.contains(.other) && !trimmed.isEmpty { detailText = String(trimmed.prefix(maxReportDetails)) }
     var answerText: String? = nil
-    if !submittedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-        answerText = String(submittedText.prefix(maxReportAnswer))
+    if let text = context.submittedText, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        answerText = String(text.prefix(maxReportAnswer))
     }
-    var seen = Set<String>()
-    var audio: [String] = []
-    for file in audioFiles where !seen.contains(file) {
-        seen.insert(file)
-        audio.append(file)
-    }
-    let limitedAudio = Array(audio.prefix(maxReportAudioFiles))
+    let limitedAudio = Array(context.audioFiles.prefix(maxReportAudioFiles))
     return SubmitExerciseReportRequest(
-        exercisePrompt: instance.exercise.prompt,
-        exerciseTags: instance.exercise.tags,
+        exercisePrompt: context.prompt,
+        exerciseTags: context.exerciseTags,
         reasons: exerciseReportReasons.map { $0.value }.filter { reasons.contains($0) },
         details: detailText,
         submittedAnswer: answerText,
-        renderType: instance.renderType,
-        courseVersion: located,
-        unitKey: located == nil ? nil : instance.unitKey,
-        skillKey: located == nil ? nil : instance.skillKey,
-        exerciseOrdinal: located == nil ? nil : instance.ordinal,
+        renderType: context.renderType,
+        courseVersion: context.location?.courseVersion,
+        unitKey: context.location?.unitKey,
+        skillKey: context.location?.skillKey,
+        exerciseOrdinal: context.location?.exerciseOrdinal,
         audioFiles: limitedAudio.isEmpty ? nil : limitedAudio
     )
+}
+
+/// What a report form needs: where the exercise stood, how to build the report from the form, and how to send it.
+/// A plain value so the session can hand it out anywhere; the sheet makes its `ReportIssueModel` from it.
+public struct ExerciseReportForm {
+    public let stage: ExerciseReportStage
+    public let build: (Set<ExerciseReportReason>, String) -> SubmitExerciseReportRequest
+    public let submit: (SubmitExerciseReportRequest) async throws -> Void
+
+    public init(
+        stage: ExerciseReportStage,
+        build: @escaping (Set<ExerciseReportReason>, String) -> SubmitExerciseReportRequest,
+        submit: @escaping (SubmitExerciseReportRequest) async throws -> Void
+    ) {
+        self.stage = stage
+        self.build = build
+        self.submit = submit
+    }
 }
 
 public enum ReportStatus: Equatable, Sendable {
@@ -122,17 +208,28 @@ public final class ReportIssueModel: ObservableObject {
     @Published public var reasons: Set<ExerciseReportReason> = []
     @Published public var details: String = ""
     @Published public private(set) var status: ReportStatus = .idle
+    /// Where the exercise stood when the form opened; picks the reasons offered.
+    public let stage: ExerciseReportStage
 
     private let build: (Set<ExerciseReportReason>, String) -> SubmitExerciseReportRequest
     private let submit: (SubmitExerciseReportRequest) async throws -> Void
 
     public init(
+        stage: ExerciseReportStage,
         build: @escaping (Set<ExerciseReportReason>, String) -> SubmitExerciseReportRequest,
         submit: @escaping (SubmitExerciseReportRequest) async throws -> Void
     ) {
+        self.stage = stage
         self.build = build
         self.submit = submit
     }
+
+    public convenience init(form: ExerciseReportForm) {
+        self.init(stage: form.stage, build: form.build, submit: form.submit)
+    }
+
+    /// The reasons the form lists, in order.
+    public var reasonOptions: [ExerciseReportReasonOption] { reportReasonsFor(stage) }
 
     public var canSend: Bool {
         return status != .sending && status != .sent && canSendReport(reasons: reasons, details: details)
@@ -216,7 +313,7 @@ public func lessonResultsCopy(end: LessonEndKind, savedPractice: Bool = false) -
     if completed == false {
         return LessonResultsCopy(
             title: "Not passed yet",
-            body: "You need \(passPercent)% on your first tries to pass this lesson and unlock the next one. Your answers still count toward your reviews \u{2014} take it again to pass.",
+            body: "You need \(passPercent)% to pass this lesson and unlock the next one (a right answer on a retry earns half credit). Your answers still count toward your reviews \u{2014} take it again to pass.",
             showsScore: true, passMark: lessonPassThreshold, passed: false)
     }
     var notes: [String] = []

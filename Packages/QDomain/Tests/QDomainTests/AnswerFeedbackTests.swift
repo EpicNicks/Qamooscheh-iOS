@@ -83,6 +83,23 @@ final class AnswerFeedbackTests: XCTestCase {
                        AnswerFeedback(verdict: .incorrect, note: nil, xp: 0, separators: nil))
     }
 
+    // checkAnswer's closest answer (issue #167)
+
+    func testWrongAnswerCarriesTheGradersClosestAnswer() {
+        let grader = FakeGrader { _ in GraderResponse(verdict: "Incorrect", closestAnswer: "درود", closestAnswerIndex: 1) }
+        XCTAssertEqual(check(grader, "fa", exercise(.typeIn, ["سلام", "درود"]), "درد").closest, AnswerVariant(index: 1, text: "درود"))
+        let bank = exercise(.wordBank, ["من", "کتاب"], alternatives: [["کتاب", "من"]])
+        let tiles = FakeGrader { _ in GraderResponse(verdict: "Incorrect", closestAnswer: "کتاب من", closestAnswerIndex: 1) }
+        XCTAssertEqual(check(tiles, "fa", bank, "کتاب").closest, AnswerVariant(index: 1, text: "کتاب من"))
+    }
+
+    func testNoClosestAnswerFromAnOlderGraderOrOnARightAnswer() {
+        XCTAssertNil(check(FakeGrader { _ in GraderResponse(verdict: "Incorrect") }, "fa", exercise(.typeIn, ["x"]), "y").closest)
+        XCTAssertNil(check(FakeGrader { _ in GraderResponse(verdict: "Incorrect", closestAnswer: "x") }, "fa", exercise(.typeIn, ["x"]), "y").closest)
+        let right = FakeGrader { _ in GraderResponse(verdict: "Correct", matchedAnswer: "x", correct: true, xp: 10, closestAnswer: "x", closestAnswerIndex: 0) }
+        XCTAssertNil(check(right, "fa", exercise(.typeIn, ["x"]), "x").closest)
+    }
+
     func testPendingWithoutGrader() {
         let pending = AnswerFeedback(verdict: .pending, note: nil, xp: 0, separators: nil)
         XCTAssertEqual(check(nil, "fa", exercise(.typeIn, ["x"]), " X "), pending)

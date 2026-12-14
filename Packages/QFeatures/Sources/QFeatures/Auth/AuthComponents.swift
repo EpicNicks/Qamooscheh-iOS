@@ -1,5 +1,8 @@
 import SwiftUI
 import QDesign
+#if canImport(UIKit)
+import UIKit
+#endif
 
 /// Shared chrome for the login and register screens (Android AuthLayout, Brand, Notice, FooterLink).
 struct AuthLayout<Content: View>: View {
@@ -184,5 +187,66 @@ struct AuthFieldTraits: ViewModifier {
 extension View {
     func authField(_ role: AuthFieldRole) -> some View {
         modifier(AuthFieldTraits(role: role))
+    }
+}
+
+/// "or" divider and Continue with Google (Android GoogleSection). Colours follow Google's sign-in branding
+/// (light: white fill, #747775 stroke, #1F1F1F text; dark: #131314 fill, #8E918F stroke, #E3E3E3 text).
+struct AuthGoogleSection: View {
+    let palette: AppPalette
+    private var dark: Bool { palette.isDark }
+    let enabled: Bool
+    let action: () -> Void
+
+    var body: some View {
+        VStack(spacing: Spacing.standard.s3) {
+            HStack(spacing: Spacing.standard.s2) {
+                Rectangle().fill(Color(argb: palette.border)).frame(height: 1)
+                Text("or")
+                    .font(.footnote)
+                    .foregroundColor(Color(argb: palette.textMuted))
+                Rectangle().fill(Color(argb: palette.border)).frame(height: 1)
+            }
+            .accessibilityHidden(true)
+            Button(action: action) {
+                HStack(spacing: Spacing.standard.s2 + Spacing.standard.s1) {
+                    GoogleMark()
+                        .frame(width: 18, height: 18)
+                        .accessibilityHidden(true)
+                    Text("Continue with Google")
+                        .font(.headline)
+                        .foregroundColor(Color(argb: dark ? 0xFFE3E3E3 : 0xFF1F1F1F))
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, Spacing.standard.s3 - Spacing.standard.s1)
+                .background(
+                    RoundedRectangle(cornerRadius: Radii.standard.md)
+                        .fill(Color(argb: dark ? 0xFF131314 : 0xFFFFFFFF))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: Radii.standard.md)
+                        .stroke(Color(argb: dark ? 0xFF8E918F : 0xFF747775), lineWidth: 1)
+                )
+                .opacity(enabled ? 1 : 0.5)
+            }
+            .buttonStyle(.plain)
+            .disabled(!enabled)
+            .accessibilityLabel("Continue with Google")
+        }
+    }
+}
+
+/// Google's G mark, as shipped in the GoogleSignIn-iOS SDK resources (google.png @1x/@2x/@3x).
+struct GoogleMark: View {
+    var body: some View {
+        #if canImport(UIKit)
+        if let image = UIImage(named: "google-g", in: .module, compatibleWith: nil) {
+            Image(uiImage: image).resizable().interpolation(.high).scaledToFit()
+        } else {
+            Color.clear
+        }
+        #else
+        Color.clear
+        #endif
     }
 }

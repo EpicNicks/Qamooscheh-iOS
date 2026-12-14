@@ -36,6 +36,11 @@ public struct CourseContentReader: Sendable {
         ContentStoreKeys.isComplete(store, courseCode: course.code, version: course.version, manifestSha256: course.manifestSha256)
     }
 
+    /// The newest complete version of `code` below `version` on this device, or nil.
+    public func newestDownloaded(code: String, below version: Int) -> CourseRef? {
+        DownloadedCourses.newest(code: code, below: version, store: store)
+    }
+
     private func decode<T: Decodable>(_ type: T.Type, course: CourseRef, path: String) throws -> T? {
         guard let key = Self.key(course: course, path: path), let data = try store.read(key) else { return nil }
         return try QJSON.makeDecoder().decode(T.self, from: data)
@@ -63,7 +68,20 @@ public struct CourseContentReader: Sendable {
         return try decode(SkillArtifact.self, course: course, path: path)
     }
 
-    /// Units, skills and the lexeme index, or nil when the manifest, a unit or the lexeme index is missing.
+    /// lexemes.json, or nil when it is not on disk.
+    public func lexemeIndex(_ course: CourseRef) throws -> [String: LexemeIndexEntry]? {
+        guard let manifest = try manifest(course) else { return nil }
+        return try decode([String: LexemeIndexEntry].self, course: course, path: manifest.lexemeIndexPath)
+    }
+
+    /// audio.json (voices and story speakers), or nil when the course has none on disk.
+    public func audioIndex(_ course: CourseRef) throws -> AudioIndexArtifact? {
+        guard let manifest = try manifest(course), let path = manifest.audioIndexPath else { return nil }
+        return try decode(AudioIndexArtifact.self, course: course, path: path)
+    }
+
+    /// Units, skills, the lexeme index and the verb index, or nil when the manifest, a unit or the lexeme index is missing.
+    /// No verb index path, or no verbs.json on disk, gives no verbs rather than no content.
     public func vocabContent(_ course: CourseRef) throws -> VocabContent? {
         guard let manifest = try manifest(course) else { return nil }
         var units: [UnitArtifact] = []
@@ -78,26 +96,31 @@ public struct CourseContentReader: Sendable {
             }
         }
         guard let lexemes = try decode([String: LexemeIndexEntry].self, course: course, path: manifest.lexemeIndexPath) else { return nil }
-        return VocabContent(courseCode: course.code, units: buildCourseVocabulary(units: units, skills: skills), lexemes: lexemes)
+        var verbs: [String: VerbIndexEntry] = [:]
+        if let path = manifest.verbIndexPath, let decoded = try decode([String: VerbIndexEntry].self, course: course, path: path) {
+            verbs = decoded
+        }
+        return VocabContent(
+            courseCode: course.code, units: buildCourseVocabulary(units: units, skills: skills), lexemes: lexemes, verbs: verbs)
     }
 
     /// The course's voices (audio.json), default first, each with a word it recorded for the Play button.
     /// Like Android, a voice with no recordings is labelled so and has no sample, which hides Play.
-    /// iOS speaks the sample word with the device voice for the course language.
+    /// The sample is that voice's own recording of the word (there is no text-to-speech).
     public func settingsVoices(_ course: CourseRef) throws -> [SettingsVoice] {
         guard let manifest = try manifest(course), let path = manifest.audioIndexPath,
               let index = try decode(AudioIndexArtifact.self, course: course, path: path) else { return [] }
         let lexemes = try decode([String: LexemeIndexEntry].self, course: course, path: manifest.lexemeIndexPath) ?? [:]
         let tags = lexemes.keys.sorted()
-        let language = Languages.languageInfo(course.code)?.speechTag
         return index.voices.enumerated().map { offset, voice in
             let defaultMark = offset == 0 ? " (default)" : ""
             let emptyMark = voice.recordings > 0 ? "" : " \u{2014} no recordings yet"
             let sampleTag = tags.first { lexemes[$0]?.audio?[voice.id]?.first != nil }
-            let text = sampleTag.map { parseLexemeTag($0).surface }
+            let samplePath = sampleTag.flatMap { lexemes[$0]?.audio?[voice.id]?.first }
+            let key = samplePath.flatMap { RecordingKeys.storeKey(courseCode: course.code, version: course.version, path: $0) }
             return SettingsVoice(
                 id: voice.id, label: voice.name + defaultMark + emptyMark,
-                sampleText: text, sampleLanguage: text == nil ? nil : language)
+                sampleText: key == nil ? nil : sampleTag.map { parseLexemeTag($0).surface }, sampleKey: key)
         }
     }
 

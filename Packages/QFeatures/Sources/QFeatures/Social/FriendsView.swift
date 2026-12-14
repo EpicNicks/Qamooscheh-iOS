@@ -230,7 +230,7 @@ struct ContactsSection: View {
                     .font(.callout).foregroundColor(Color(argb: p.textMuted))
             }
             if let matches = contacts.matches {
-                if matches.isEmpty { Text("No contacts are on Qamooscheh yet.").font(.callout).foregroundColor(Color(argb: p.textMuted)) }
+                if matches.isEmpty { Text("No contacts are on ParsLing yet.").font(.callout).foregroundColor(Color(argb: p.textMuted)) }
                 ForEach(matches, id: \.userId) { match in row(match, p) }
             }
         }

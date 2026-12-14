@@ -179,7 +179,7 @@ private struct PathUnitTitleView: View {
         let shape = RoundedRectangle(cornerRadius: Radii.standard.md)
         let style = StowedUnitStyle.style(for: unit)
         HStack(spacing: Spacing.standard.s2) {
-            Text(unit.title)
+            Text(unit.heading)
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundColor(Color(argb: palette.textMuted))
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -193,7 +193,7 @@ private struct PathUnitTitleView: View {
                     .frame(width: 44, height: 44)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(PathScreenCopy.reviewUnitVocabulary(unit.title))
+            .accessibilityLabel(PathScreenCopy.reviewUnitVocabulary(unit.heading))
         }
         .padding(.leading, Spacing.standard.s3)
         .background(shape.fill(Color(argb: palette.surface)))
@@ -221,9 +221,9 @@ private struct PathGroupSheetHost: View {
         let stowable = Set(state.stowableLessonKeys)
         SkillGroupSheetView(
             skills: skills,
-            actions: { lessonPopoverActions($0, nextSkipTarget: nextSkip, themeIndex: themeIndex, stowableLessonKeys: stowable) },
+            actions: { lessonPopoverActions($0, nextSkipTarget: nextSkip, themeIndex: themeIndex, stowableLessonKeys: stowable, siblings: pathSiblings(of: $0, in: state.units)) },
             palette: palette,
-            onPrimary: { navigator.performPrimary($0) },
+            onPrimary: { navigator.performPrimary($0, siblings: pathSiblings(of: $0, in: state.units)) },
             onDeepDive: { deepDiveKey = $0.skillKey },
             onSkip: { _, target in navigator.checkpoint(target) },
             onReviewVocabulary: { navigator.reviewVocabulary($0) },
@@ -273,7 +273,8 @@ private struct PathReadyView: View {
         GeometryReader { proxy in
             let compact = pathIsCompact(width: Double(proxy.size.width))
             let config = theme.layoutFor(compact: compact)
-            let roads = state.units.map { UnitRoad(positions: $0.standardPositions, config: config, collapseForks: compact) }
+            let lane = theme.sideLaneFor(compact: compact)
+            let roads = state.units.map { UnitRoad(unit: $0, config: config, collapseForks: compact, sideLane: lane) }
             let target = currentRoadTarget(roads)
             let viewport = Double(proxy.size.height)
             let scrollKey = pathScrollKey(course: state.course, units: state.units)
@@ -386,6 +387,8 @@ private struct PathReadyView: View {
             palette: palette,
             onSkillTap: { skill in onTogglePopover(pathPopoverId(unitKey: skill.unitKey, skillKey: skill.skillKey)) },
             onGroupTap: { position in groupPosition = position },
+            // A side lesson (story, listening) opens straight away: no popover, and it never moves the cursor.
+            onSideTap: { skill in navigator.openSide(skill, locked: sidePathLocked(skill, in: unit)) },
             openPopoverId: state.openPopoverId,
             popoverContent: { skill in popoverContent(skill) },
             onPopoverDismiss: onClosePopover
@@ -416,7 +419,8 @@ private struct PathReadyView: View {
             skill,
             nextSkipTarget: state.nextSkipTarget,
             themeIndex: themeIndex,
-            stowableLessonKeys: Set(state.stowableLessonKeys)
+            stowableLessonKeys: Set(state.stowableLessonKeys),
+            siblings: pathSiblings(of: skill, in: state.units)
         )
         var deepDive: (() -> Void)?
         if actions.hasDeepDive {
@@ -446,7 +450,7 @@ private struct PathReadyView: View {
                 palette: palette,
                 onPrimary: {
                     onClosePopover()
-                    navigator.performPrimary(skill)
+                    navigator.performPrimary(skill, siblings: pathSiblings(of: skill, in: state.units))
                 },
                 onDeepDive: deepDive,
                 onSkip: skip,
@@ -563,9 +567,12 @@ public struct PathScreen: View {
     private let onPickCourse: () -> Void
     private let onUpdate: () -> Void
     private let onConfirmUpdate: () -> Void
+    private let journeyAnimator: JourneyAnimator?
+    @StateObject private var revealModel = JourneyRevealModel()
 
     public init(
         model: PathModel,
+        journeyAnimator: JourneyAnimator? = nil,
         download: CourseDownloadPhase? = nil,
         themeIndex: ThemeIndexArtifact? = nil,
         header: PathHeaderInfo,
@@ -579,6 +586,7 @@ public struct PathScreen: View {
         onConfirmUpdate: @escaping () -> Void = {}
     ) {
         self.model = model
+        self.journeyAnimator = journeyAnimator
         self.download = download
         self.themeIndex = themeIndex
         self.header = header
@@ -592,8 +600,15 @@ public struct PathScreen: View {
         self.onConfirmUpdate = onConfirmUpdate
     }
 
-    @ViewBuilder
     public var body: some View {
+        content
+            .environment(\.journeyReveal, revealModel.visible(for: model.transition))
+            .modifier(JourneyPlayback(
+                model: model, reveal: revealModel, animator: journeyAnimator ?? RoadJourneyAnimator(model: revealModel)))
+    }
+
+    @ViewBuilder
+    private var content: some View {
         let state = model.state
         let screen = PathScreenView(
             state: state,

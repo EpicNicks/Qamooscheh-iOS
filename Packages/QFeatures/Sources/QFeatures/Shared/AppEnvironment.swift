@@ -25,6 +25,8 @@ public struct AppEnvironment: @unchecked Sendable {
     public let flashcards: FlashcardSubmitter
     /// The saved-words remix source; nil in tests.
     public let savedPractice: SavedPracticeSource?
+    /// The rough-spots words (the Library picker and the Review tab read whether there are any); nil in tests.
+    public let roughSpots: RoughSpotsSource?
     /// The lesson exercises a fill-in-the-blank round cuts its sentences from; nil in tests.
     public let clozeSentences: ClozeSentenceSource?
     /// The Repack race endpoints; nil in tests.
@@ -53,6 +55,10 @@ public struct AppEnvironment: @unchecked Sendable {
     public let reminders: ReminderService?
     /// The Learn tab's content, download, Stow and roll-forward services; nil in tests and previews.
     public let path: PathServices?
+    /// The story reader's chapter, clips and completion hand-off; nil in tests and previews.
+    public let storyReader: StoryReaderServices?
+    /// Sends reader completions an earlier run left queued; the app calls it when it becomes active. No-op in tests.
+    public let flushReaderCompletions: @Sendable () async -> Void
 
     public init(
         profile: ProfileService,
@@ -73,13 +79,18 @@ public struct AppEnvironment: @unchecked Sendable {
         forgetUser: @escaping @Sendable (String) async -> Void = { _ in },
         previewer: VoicePreviewing? = nil,
         savedPractice: SavedPracticeSource? = nil,
+        roughSpots: RoughSpotsSource? = nil,
         contacts: ContactsService? = nil,
         contactEmails: ContactEmailReading? = nil,
         clozeSentences: ClozeSentenceSource? = nil,
         race: RaceService? = nil,
         reminders: ReminderService? = nil,
-        path: PathServices? = nil
+        path: PathServices? = nil,
+        storyReader: StoryReaderServices? = nil,
+        flushReaderCompletions: @escaping @Sendable () async -> Void = {}
     ) {
+        self.flushReaderCompletions = flushReaderCompletions
+        self.storyReader = storyReader
         self.path = path
         self.reminders = reminders
         self.clozeSentences = clozeSentences
@@ -87,6 +98,7 @@ public struct AppEnvironment: @unchecked Sendable {
         self.contacts = contacts
         self.contactEmails = contactEmails
         self.savedPractice = savedPractice
+        self.roughSpots = roughSpots
         self.profile = profile
         self.streak = streak
         self.friends = friends
@@ -151,7 +163,7 @@ public struct AppEnvironment: @unchecked Sendable {
             ?? URL(fileURLWithPath: NSTemporaryDirectory())
         let store = FileContentStore(root: support.appendingPathComponent("content", isDirectory: true))
         #if canImport(AVFoundation)
-        let previewer: VoicePreviewing? = SpeechVoicePreviewer(speech: SpeechService(synthesizer: AVSpeechSynthesizerAdapter()))
+        let previewer: VoicePreviewing? = RecordingVoicePreviewer(player: StoreRecordingPlayer(read: { key in try? store.read(key) }))
         #else
         let previewer: VoicePreviewing? = nil
         #endif
@@ -193,12 +205,26 @@ public struct AppEnvironment: @unchecked Sendable {
             }
         }
         let cardStore = CardStateStore(store: contentStore)
+        let completedStore = CompletedLessonsStore(store: contentStore)
         let prefsProvider = PrefsSyncProvider(api: PrefsRepository(client: client))
         let forget: @Sendable (String) async -> Void = { uid in
             guard !uid.isEmpty else { return }
             await reminders?.cancelAll()
             await prefsProvider.clear(userId: uid)
             try? await cardStore.clear(userId: uid)
+            try? await completedStore.clear(userId: uid)
+        }
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory())
+        // Story completions queue apart from session submits; a Recorded answer reloads the Journey.
+        let readingQueue = ReadingCompletionQueue(
+            storage: FileOfflineQueueStorage(directory: support.appendingPathComponent("reader-completions", isDirectory: true)),
+            completer: ReadingCompletionRepository(client: client),
+            onRecorded: { _, _ in ReaderCompletionRefresh.announce() })
+        let readingSubmitter = QueuedStoryReaderCompletionSubmitter(queue: readingQueue, userId: userId)
+        let flushAll: @Sendable (String) async -> Void = { uid in
+            await flushQueue?(uid)
+            _ = try? await readingQueue.flush(userId: uid)
         }
         return AppEnvironment(
             profile: LiveProfileService(client: client),
@@ -232,11 +258,10 @@ public struct AppEnvironment: @unchecked Sendable {
                     guard let uid else { return }
                     // Forget the signed-out user's prefs and card mirror so the next account starts clean.
                     await forget(uid)
-                    let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-                        ?? URL(fileURLWithPath: NSTemporaryDirectory())
                     let queue = OfflineQueue(storage: FileOfflineQueueStorage(
                         directory: support.appendingPathComponent("offline-queue", isDirectory: true)))
                     try? await queue.clear(userId: uid)
+                    try? await readingQueue.clear(userId: uid)
                     LessonDraftStore.removeAll(
                         directory: support.appendingPathComponent("lesson-drafts", isDirectory: true), userId: uid)
                 }.value
@@ -244,12 +269,23 @@ public struct AppEnvironment: @unchecked Sendable {
             forgetUser: forget,
             previewer: previewer,
             savedPractice: LiveSavedPracticeSource(repository: vocab),
+            roughSpots: LiveRoughSpotsSource(repository: RoughSpotsRepository(client: client)),
             contacts: ContactsRepository(client: client),
             contactEmails: systemContactEmails(),
             clozeSentences: LiveClozeSentenceSource(reader: reader, course: pinned),
             race: LiveRaceService(repository: RaceRepository(client: client), afterFinish: afterFlashcardSubmit),
             reminders: reminders,
-            path: PathServices.live(client: client, contentStore: contentStore, cdnBaseURL: cdnBaseURL, flushQueue: flushQueue))
+            path: PathServices.live(
+                client: client, contentStore: contentStore, cdnBaseURL: cdnBaseURL, flushQueue: flushAll,
+                completedStore: completedStore, userId: userId),
+            storyReader: StoryReaderServices.live(
+                reader: reader, course: pinned,
+                preferredVoice: { code in
+                    guard let uid = await userId() else { return nil }
+                    return await prefsProvider.sync(userId: uid, courseCode: code).prefs?.preferredVoice
+                },
+                files: contentStore, submitter: readingSubmitter),
+            flushReaderCompletions: { await readingSubmitter.flushPending(ignoreBackoff: true) })
     }
 }
 

@@ -12,12 +12,14 @@ public struct SkillRoadView: View {
     private let palette: AppPalette?
     private let onSkillTap: (PathSkill) -> Void
     private let onGroupTap: (PathPosition) -> Void
+    private let onSideTap: (PathSkill) -> Void
     private let openPopoverId: String?
     private let popoverContent: ((PathSkill) -> AnyView)?
     private let onPopoverDismiss: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.layoutDirection) private var layoutDirection
+    @Environment(\.journeyReveal) private var reveal
 
     public init(
         road: UnitRoad,
@@ -25,6 +27,7 @@ public struct SkillRoadView: View {
         palette: AppPalette? = nil,
         onSkillTap: @escaping (PathSkill) -> Void = { _ in },
         onGroupTap: @escaping (PathPosition) -> Void = { _ in },
+        onSideTap: @escaping (PathSkill) -> Void = { _ in },
         openPopoverId: String? = nil,
         popoverContent: ((PathSkill) -> AnyView)? = nil,
         onPopoverDismiss: @escaping () -> Void = {}
@@ -34,13 +37,14 @@ public struct SkillRoadView: View {
         self.palette = palette
         self.onSkillTap = onSkillTap
         self.onGroupTap = onGroupTap
+        self.onSideTap = onSideTap
         self.openPopoverId = openPopoverId
         self.popoverContent = popoverContent
         self.onPopoverDismiss = onPopoverDismiss
     }
 
     public var body: some View {
-        if road.positions.isEmpty {
+        if road.positions.isEmpty && road.sideNodes.isEmpty {
             EmptyView()
         } else {
             GeometryReader { proxy in
@@ -63,9 +67,13 @@ public struct SkillRoadView: View {
             Canvas { context, _ in
                 for edge in road.edgesInPaintOrder {
                     let startX = mirrored(CGFloat(edge.fromX) * scale, width: width)
-                    let endX = mirrored(CGFloat(edge.toX) * scale, width: width)
+                    let drawn = CGFloat(road.journeyProgress(edge, reveal: reveal))
+                    if drawn <= 0 { continue }
+                    let fullEndX = mirrored(CGFloat(edge.toX) * scale, width: width)
+                    // A connector still being drawn stops short, partway along its line.
+                    let endX = startX + (fullEndX - startX) * drawn
                     let startY = CGFloat(edge.fromY)
-                    let endY = CGFloat(edge.toY)
+                    let endY = startY + (CGFloat(edge.toY) - startY) * drawn
                     if let branches = road.collapsedBranches(edge) {
                         // Side by side in variant order; a finished variant's line runs green.
                         let pitch = theme.strokeWidth + 3
@@ -88,8 +96,27 @@ public struct SkillRoadView: View {
                         )
                     }
                 }
+                // Stretches of road through a junction, and the connectors out to the side lessons.
+                for edge in road.sideEdges {
+                    var line = Path()
+                    line.move(to: CGPoint(x: mirrored(CGFloat(edge.fromX) * scale, width: width), y: CGFloat(edge.fromY)))
+                    line.addLine(to: CGPoint(x: mirrored(CGFloat(edge.toX) * scale, width: width), y: CGFloat(edge.toY)))
+                    context.stroke(
+                        line,
+                        with: .color(Color(argb: edge.tone.argb(palette: p))),
+                        style: StrokeStyle(lineWidth: theme.strokeWidth, lineCap: .round)
+                    )
+                }
+                for junction in road.junctions {
+                    let radius = theme.strokeWidth
+                    let centre = CGPoint(x: mirrored(CGFloat(junction.x) * scale, width: width), y: CGFloat(junction.y))
+                    let dot = Path(ellipseIn: CGRect(x: centre.x - radius, y: centre.y - radius, width: radius * 2, height: radius * 2))
+                    context.fill(dot, with: .color(Color(argb: junction.tone.argb(palette: p))))
+                }
             }
             .frame(width: width, height: CGFloat(road.layout.totalHeight))
+
+            sideLayer(width: width, scale: scale, palette: p)
 
             ForEach(Array(road.layout.nodes.enumerated()), id: \.offset) { entry in
                 let node = entry.element
@@ -98,10 +125,40 @@ public struct SkillRoadView: View {
                 let centre = mirrored(CGFloat(node.x) * scale, width: width)
                 let left = min(max(centre - side / 2, 0), max(width - side, 0))
                 nodeView(position: position, skillIndex: node.skillIndex, palette: p)
+                    .scaleEffect(1 + 0.12 * pulseAmount(position: position, skillIndex: node.skillIndex))
                     .offset(x: left, y: CGFloat(node.y) - side / 2)
             }
         }
         .frame(width: width, height: CGFloat(road.layout.totalHeight), alignment: .topLeading)
+    }
+
+    /// The side lessons' round nodes, centred on their lane. Tapping opens the lesson directly (no popover); a locked one does nothing.
+    @ViewBuilder
+    private func sideLayer(width: CGFloat, scale: CGFloat, palette p: AppPalette) -> some View {
+        let side = theme.sideNodeSize
+        ForEach(Array(road.sideNodes.enumerated()), id: \.offset) { entry in
+            let node = entry.element
+            let centre = mirrored(CGFloat(node.x) * scale, width: width)
+            let left = min(max(centre - side / 2, 0), max(width - side, 0))
+            SideNodeView(
+                skill: node.skill,
+                locked: node.locked,
+                icon: theme.icons[node.skill.category],
+                theme: theme,
+                palette: p,
+                onTap: { onSideTap(node.skill) }
+            )
+            .offset(x: left, y: CGFloat(node.y) - side / 2)
+        }
+    }
+
+    /// How strongly the node is pulsing because its skill just unlocked (0 at rest).
+    private func pulseAmount(position: PathPosition, skillIndex: Int) -> Double {
+        if reveal.pulse.isEmpty { return 0 }
+        if road.collapseForks && position.skills.count > 1 {
+            return position.skills.compactMap { reveal.pulse[$0.skillKey] }.max() ?? 0
+        }
+        return reveal.pulse[position.skills[skillIndex].skillKey] ?? 0
     }
 
     @ViewBuilder

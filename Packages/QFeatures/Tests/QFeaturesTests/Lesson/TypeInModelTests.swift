@@ -59,6 +59,14 @@ final class TypeInModelTests: XCTestCase {
         XCTAssertEqual(TypeInModel.shownText(text: "ab", caret: -3, pending: nil).before, "")
     }
 
+    func testVisibleSpacesKeepTrailingSpaceWidthAndScalarCount() {
+        let typed = "\u{0633}\u{0644}\u{0627}\u{0645} "
+        let shown = TypeInModel.visibleSpaces(typed)
+        XCTAssertEqual(shown, "\u{0633}\u{0644}\u{0627}\u{0645}\u{00A0}")
+        XCTAssertEqual(shown.unicodeScalars.count, typed.unicodeScalars.count)
+        XCTAssertEqual(TypeInModel.visibleSpaces("a b  "), "a\u{00A0}b\u{00A0}\u{00A0}")
+    }
+
     func testShownTextCaretIsUnicodeScalarsWithZwnjAndVowelMarks() {
         // Letters with a fatha and a ZWNJ: Characters and scalars differ.
         let text = "\u{062E}\u{064E}\u{0627}\u{0646}\u{0647}\u{200C}\u{0647}\u{0627}"
@@ -103,11 +111,5 @@ final class TypeInModelTests: XCTestCase {
         XCTAssertFalse(TypeInModel.fieldIsRtl(courseCode: "ja", scriptMode: .native))
         XCTAssertEqual(TypeInModel.answerDescription("", reviewing: false), "Your answer: empty")
         XCTAssertEqual(TypeInModel.answerDescription("", reviewing: true), "Your answer: nothing")
-    }
-
-    func testCanSpeak() {
-        XCTAssertTrue(TypeInModel.canSpeak(hasVoice: true, hasPromptAudio: false))
-        XCTAssertTrue(TypeInModel.canSpeak(hasVoice: false, hasPromptAudio: true))
-        XCTAssertFalse(TypeInModel.canSpeak(hasVoice: false, hasPromptAudio: false))
     }
 }

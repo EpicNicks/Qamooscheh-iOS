@@ -19,7 +19,10 @@ public struct LessonFeedbackShowcase: View {
     }
 
     private static func instance() -> ExerciseInstance {
-        let exercise = ExerciseArtifact(type: .typeIn, scriptMode: .native, prompt: "Hello", answer: ["salam", "salaam"], tags: ["salam"])
+        let exercise = ExerciseArtifact(type: .typeIn, scriptMode: .native, prompt: "Hello", answer: ["salam", "salaam"], tags: ["salam"],
+                                       // Issue #167: both register answers, so the snapshots show the Textbook and Informal buttons.
+                                       answerRegisters: ["formal", "informal"], textbookAnswerIndex: 0, textbookAnswer: "salam",
+                                       informalAnswerIndex: 1, informalAnswer: "salaam")
         return ExerciseInstance(key: "k", unitKey: "u1", skillKey: "greetings", ordinal: 0, exercise: exercise, renderType: .typeIn)
     }
 

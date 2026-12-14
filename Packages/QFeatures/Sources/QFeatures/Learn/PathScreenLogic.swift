@@ -69,14 +69,43 @@ public enum PathScreenCopy {
 public enum PathPrimaryAction: Equatable, Sendable {
     case retryStowed
     case startLesson
+    /// A fork alternate passed over: a first attempt, graded like any lesson (Android `firstAttempt`).
+    case firstAttempt
     case practice
 }
 
-/// A stowed lesson is behind the cursor but not passed: practising it would count for nothing.
-public func pathPrimaryAction(_ skill: PathSkill) -> PathPrimaryAction {
+/// A stowed lesson is behind the cursor but not passed: practising it would count for nothing. A passed-over fork
+/// alternate was never completed, so it's a first attempt, not practice (Android skillActions). `siblings` are every
+/// alternate at the skill's position, itself included.
+public func pathPrimaryAction(_ skill: PathSkill, siblings: [PathSkill] = []) -> PathPrimaryAction {
     if skill.stowed { return .retryStowed }
     if skill.status == .current { return .startLesson }
+    if isPassedOverAlternate(skill, siblings: siblings) { return .firstAttempt }
     return .practice
+}
+
+/// A fork alternate the learner skipped past (Android `isPassedOverAlternate`): never completed itself, but a sibling at
+/// its position was, which is what moved the cursor on.
+public func isPassedOverAlternate(_ skill: PathSkill, siblings: [PathSkill]) -> Bool {
+    return skill.status != .current && !skill.completed
+        && siblings.contains { $0.skillKey != skill.skillKey && $0.completed }
+}
+
+/// Every alternate at a standard lesson's position, itself included; empty for a side lesson or an unknown key.
+public func pathSiblings(of skill: PathSkill, in units: [PathUnit]) -> [PathSkill] {
+    for unit in units where unit.unitKey == skill.unitKey {
+        for position in unit.standardPositions where position.skills.contains(where: { $0.skillKey == skill.skillKey }) {
+            return position.skills
+        }
+    }
+    return []
+}
+
+/// What tapping a side lesson (story, listening) does: nothing while locked, local practice once it is done (nothing is
+/// submitted), else the lesson itself. Side lessons never offer a Stow, skip or Deep Dive, so there is no popover.
+public func pathSideTapAction(_ skill: PathSkill, locked: Bool) -> PathPrimaryAction? {
+    if locked { return nil }
+    return skill.completed ? .practice : .startLesson
 }
 
 /// The widest the road's column grows; wider screens keep a phone-like column.

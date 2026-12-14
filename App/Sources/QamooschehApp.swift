@@ -1,6 +1,7 @@
 import SwiftUI
 import QDesign
 import QFeatures
+import GoogleSignIn
 
 @main
 struct QamooschehApp: App {
@@ -19,7 +20,9 @@ struct QamooschehApp: App {
         ScriptFonts.registerBundledFonts()
         let baseURL = URL(string: "https://api.parsling.com")!
         let clientHeader = "ios/0.1.0"
-        let auth = AuthEnvironment.live(baseURL: baseURL, clientHeader: clientHeader)
+        let google = LiveGoogleSignInProvider.fromInfoPlist()
+        google?.configure()
+        let auth = AuthEnvironment.live(baseURL: baseURL, clientHeader: clientHeader, google: google)
         self.auth = auth
         self.onboarding = OnboardingEnvironment.live(baseURL: baseURL, clientHeader: clientHeader, store: auth.store)
         // One offline queue and flusher for lessons and the Stow flow, so a queued result is never sent twice.
@@ -27,10 +30,25 @@ struct QamooschehApp: App {
         let appEnvironment = AppEnvironment.live(
             baseURL: baseURL, clientHeader: clientHeader, sessions: auth.store, flushQueue: sharedQueue.flush)
         self.appEnvironment = appEnvironment
-        // The loader plans checkpoints, stories and remixes; other routes still reach the unwired placeholder until standard lessons
-        // are wired. The grader is the placeholder (nothing graded on device) until M1 picks the runtime. Submit goes through the real offline queue.
+        // The loader plans every route (cursor lessons, practice, checkpoints, stories, remixes) on the course version on disk,
+        // and reads and saves the lesson's server prefs through the course's PrefsSync. The grader is the placeholder (nothing
+        // graded on device) until M1 picks the runtime. Submit goes through the real offline queue.
+        let currentUserId = appEnvironment.currentUserId
+        let makePrefsSync = appEnvironment.makePrefsSync
+        let pinnedCourse = appEnvironment.pinnedCourse
+        let fetchBootstrap = appEnvironment.bootstrap
         let loader = LiveLessonSetupLoader.live(
-            baseURL: baseURL, clientHeader: clientHeader, store: auth.store, pinnedCourse: appEnvironment.pinnedCourse)
+            baseURL: baseURL, clientHeader: clientHeader, store: auth.store, pinnedCourse: pinnedCourse,
+            position: { (try? await fetchBootstrap())?.position },
+            prefs: {
+                guard let uid = await currentUserId(), !uid.isEmpty,
+                      let course = try? await pinnedCourse() else { return nil }
+                return makePrefsSync(uid, course.code)
+            },
+            preferredVoice: { code in
+                guard let uid = await currentUserId() else { return nil }
+                return await makePrefsSync(uid, code).prefs?.preferredVoice
+            })
         var lessonEnvironment = LessonEnvironment.live(
             baseURL: baseURL, clientHeader: clientHeader, store: auth.store, loader: loader,
             onCheckpointSubmitted: { response in CheckpointRefresh.announce(response) })
@@ -39,7 +57,7 @@ struct QamooschehApp: App {
         let submitLesson = lessonEnvironment.submit
         lessonEnvironment.submit = { userId, session in
             let result = try await submitLesson(userId, session)
-            LessonSubmitRefresh.announce(result)
+            LessonSubmitRefresh.announce(result, session: session)
             return result
         }
         self.lessons = lessonEnvironment
@@ -55,6 +73,7 @@ struct QamooschehApp: App {
                 }
             }
             .id(sessionEpoch)
+            .onOpenURL { url in _ = GIDSignIn.sharedInstance.handle(url) }
             .lowStorageAlert()
         }
     }

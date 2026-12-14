@@ -2,6 +2,8 @@ import Foundation
 
 /// Voice id to that voice takes of one phrase or word, first take first.
 public typealias AudioMap = [String: [String]]
+/// A dedicated slow reading: voice id -> one path, only for voices that have one.
+public typealias SlowAudioMap = [String: String]
 
 
 /// Pointer from a parent artifact to a child JSON file.
@@ -92,8 +94,11 @@ public struct AudioIndexEntry: Codable, Equatable, Sendable {
     public var path: String
     public var lexeme: String?
     public var take: Int?
+    /// True for a voice's dedicated slow take (take 0, not in the normal take lists); nil otherwise.
+    public var slow: Bool?
 
-    public init(text: String, voice: String? = nil, path: String, lexeme: String? = nil, take: Int? = nil) {
+    public init(text: String, voice: String? = nil, path: String, lexeme: String? = nil, take: Int? = nil, slow: Bool? = nil) {
+        self.slow = slow
         self.text = text
         self.voice = voice
         self.path = path
@@ -137,8 +142,32 @@ public struct ExerciseArtifact: Codable, Equatable, Sendable {
     public var answerAudio: AudioMap?
     public var speaker: String?
     public var answerVariantAudio: [AudioMap?]?
+    /// Dedicated slow readings of the prompt and answer, when a voice has one.
+    public var promptSlowAudio: SlowAudioMap?
+    public var answerSlowAudio: SlowAudioMap?
+    /// Issue #167: each answer variant's register ("formal", "informal", "literal"), by answer-variant index
+    /// (the same index as answerVariantAudio); nil entries are unclassified, and the field is nil when nothing is authored.
+    /// Kept as raw strings so a value this build doesn't know decodes rather than failing the lesson.
+    public var answerRegisters: [String?]?
+    /// The prompt's register ("formal", "informal" or "literal"); nil when unclassified or the artifact predates the field.
+    /// Raw string, so an unknown value decodes rather than failing the lesson.
+    public var promptRegister: String?
+    /// The first formal variant's index and text (tiles joined with spaces); both nil when no variant is formal.
+    public var textbookAnswerIndex: Int?
+    public var textbookAnswer: String?
+    /// The first informal variant's index and text; both nil when no variant is informal.
+    public var informalAnswerIndex: Int?
+    public var informalAnswer: String?
 
-    public init(type: ExerciseType, scriptMode: ExerciseScriptMode, prompt: String, tiles: [String]? = nil, answer: [String], tags: [String] = [], alternativeAnswers: [[String]]? = nil, promptRomanization: String? = nil, answerRomanization: String? = nil, promptAudio: AudioMap? = nil, answerAudio: AudioMap? = nil, speaker: String? = nil, answerVariantAudio: [AudioMap?]? = nil) {
+    public init(type: ExerciseType, scriptMode: ExerciseScriptMode, prompt: String, tiles: [String]? = nil, answer: [String], tags: [String] = [], alternativeAnswers: [[String]]? = nil, promptRomanization: String? = nil, answerRomanization: String? = nil, promptAudio: AudioMap? = nil, answerAudio: AudioMap? = nil, speaker: String? = nil, answerVariantAudio: [AudioMap?]? = nil, promptSlowAudio: SlowAudioMap? = nil, answerSlowAudio: SlowAudioMap? = nil, answerRegisters: [String?]? = nil, textbookAnswerIndex: Int? = nil, textbookAnswer: String? = nil, informalAnswerIndex: Int? = nil, informalAnswer: String? = nil, promptRegister: String? = nil) {
+        self.promptRegister = promptRegister
+        self.answerRegisters = answerRegisters
+        self.textbookAnswerIndex = textbookAnswerIndex
+        self.textbookAnswer = textbookAnswer
+        self.informalAnswerIndex = informalAnswerIndex
+        self.informalAnswer = informalAnswer
+        self.promptSlowAudio = promptSlowAudio
+        self.answerSlowAudio = answerSlowAudio
         self.type = type
         self.scriptMode = scriptMode
         self.prompt = prompt
@@ -156,7 +185,7 @@ public struct ExerciseArtifact: Codable, Equatable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.type = try c.decode(ExerciseType.self, forKey: .type)
+        self.type = try c.decodeIfPresent(ExerciseType.self, forKey: .type) ?? .unknown
         self.scriptMode = try c.decode(ExerciseScriptMode.self, forKey: .scriptMode)
         self.prompt = try c.decode(String.self, forKey: .prompt)
         self.tiles = try c.decodeIfPresent([String].self, forKey: .tiles)
@@ -169,6 +198,14 @@ public struct ExerciseArtifact: Codable, Equatable, Sendable {
         self.answerAudio = try c.decodeIfPresent(AudioMap.self, forKey: .answerAudio)
         self.speaker = try c.decodeIfPresent(String.self, forKey: .speaker)
         self.answerVariantAudio = try c.decodeIfPresent([AudioMap?].self, forKey: .answerVariantAudio)
+        self.promptSlowAudio = try c.decodeIfPresent(SlowAudioMap.self, forKey: .promptSlowAudio)
+        self.answerSlowAudio = try c.decodeIfPresent(SlowAudioMap.self, forKey: .answerSlowAudio)
+        self.answerRegisters = try c.decodeIfPresent([String?].self, forKey: .answerRegisters)
+        self.textbookAnswerIndex = try c.decodeIfPresent(Int.self, forKey: .textbookAnswerIndex)
+        self.textbookAnswer = try c.decodeIfPresent(String.self, forKey: .textbookAnswer)
+        self.informalAnswerIndex = try c.decodeIfPresent(Int.self, forKey: .informalAnswerIndex)
+        self.informalAnswer = try c.decodeIfPresent(String.self, forKey: .informalAnswer)
+        self.promptRegister = try c.decodeIfPresent(String.self, forKey: .promptRegister)
     }
 }
 
@@ -181,8 +218,10 @@ public struct SkillArtifact: Codable, Equatable, Sendable {
     public var exercises: [ExerciseArtifact]
     public var themes: [String]
     public var commonUsageScore: Int?
+    /// The lexeme tags this lesson uses that no earlier main-path lesson did, in order of first appearance; [] for stories, conversations, songs and listening.
+    public var newLexemes: [String]
 
-    public init(id: String, title: String, category: SkillCategory = .standard, arc: String? = nil, exercises: [ExerciseArtifact] = [], themes: [String] = [], commonUsageScore: Int? = nil) {
+    public init(id: String, title: String, category: SkillCategory = .standard, arc: String? = nil, exercises: [ExerciseArtifact] = [], themes: [String] = [], commonUsageScore: Int? = nil, newLexemes: [String] = []) {
         self.id = id
         self.title = title
         self.category = category
@@ -190,6 +229,7 @@ public struct SkillArtifact: Codable, Equatable, Sendable {
         self.exercises = exercises
         self.themes = themes
         self.commonUsageScore = commonUsageScore
+        self.newLexemes = newLexemes
     }
 
     public init(from decoder: Decoder) throws {
@@ -201,6 +241,7 @@ public struct SkillArtifact: Codable, Equatable, Sendable {
         self.exercises = try c.decodeIfPresent([ExerciseArtifact].self, forKey: .exercises) ?? []
         self.themes = try c.decodeIfPresent([String].self, forKey: .themes) ?? []
         self.commonUsageScore = try c.decodeIfPresent(Int.self, forKey: .commonUsageScore)
+        self.newLexemes = try c.decodeIfPresent([String].self, forKey: .newLexemes) ?? []
     }
 }
 
@@ -237,8 +278,16 @@ public struct LexemeIndexEntry: Codable, Equatable, Sendable {
     public var romanizationIsAuthored: Bool
     public var forms: [String]?
     public var audio: AudioMap?
+    public var slowAudio: SlowAudioMap?
+    /// True when no exercise teaches the word (API_SPEC 2.4): search finds it, no unit lists it. Nil in an index published before 2026-12-11.
+    public var auxiliary: Bool?
+    /// The word in the other register (گرون for گران), for the word-forms sheet; nil when there are none.
+    public var counterparts: [LexemeCounterpart]?
 
-    public init(gloss: String, register: Register? = nil, pos: String? = nil, verbForm: String? = nil, lemma: String? = nil, romanization: String? = nil, romanizationIsAuthored: Bool, forms: [String]? = nil, audio: AudioMap? = nil) {
+    public init(gloss: String, register: Register? = nil, pos: String? = nil, verbForm: String? = nil, lemma: String? = nil, romanization: String? = nil, romanizationIsAuthored: Bool, forms: [String]? = nil, audio: AudioMap? = nil, slowAudio: SlowAudioMap? = nil, auxiliary: Bool? = nil, counterparts: [LexemeCounterpart]? = nil) {
+        self.auxiliary = auxiliary
+        self.counterparts = counterparts
+        self.slowAudio = slowAudio
         self.gloss = gloss
         self.register = register
         self.pos = pos
@@ -248,6 +297,19 @@ public struct LexemeIndexEntry: Codable, Equatable, Sendable {
         self.romanizationIsAuthored = romanizationIsAuthored
         self.forms = forms
         self.audio = audio
+    }
+}
+
+/// A lexeme's form in the other register (API_SPEC 2.4): `register` is "spoken" or "written".
+public struct LexemeCounterpart: Codable, Equatable, Sendable {
+    public var form: String
+    public var register: String
+    public var romanization: String?
+
+    public init(form: String, register: String, romanization: String? = nil) {
+        self.form = form
+        self.register = register
+        self.romanization = romanization
     }
 }
 
@@ -286,18 +348,35 @@ public struct ThemeIndexArtifact: Codable, Equatable, Sendable {
     }
 }
 
-/// One conjugation cell.
+/// One conjugation cell. The four romanizations (added 2026-10-22) are nil in older files.
 public struct VerbFormCell: Codable, Equatable, Sendable {
     public var written: String
     public var spoken: String?
     public var negative: String
     public var negativeSpoken: String?
+    public var writtenRomanization: String?
+    public var spokenRomanization: String?
+    public var negativeRomanization: String?
+    public var negativeSpokenRomanization: String?
 
-    public init(written: String, spoken: String? = nil, negative: String, negativeSpoken: String? = nil) {
+    public init(
+        written: String,
+        spoken: String? = nil,
+        negative: String,
+        negativeSpoken: String? = nil,
+        writtenRomanization: String? = nil,
+        spokenRomanization: String? = nil,
+        negativeRomanization: String? = nil,
+        negativeSpokenRomanization: String? = nil
+    ) {
         self.written = written
         self.spoken = spoken
         self.negative = negative
         self.negativeSpoken = negativeSpoken
+        self.writtenRomanization = writtenRomanization
+        self.spokenRomanization = spokenRomanization
+        self.negativeRomanization = negativeRomanization
+        self.negativeSpokenRomanization = negativeSpokenRomanization
     }
 }
 
@@ -309,13 +388,33 @@ public struct VerbIndexEntry: Codable, Equatable, Sendable {
     public var pastStem: String
     public var principalParts: [String]
     public var table: [String: [String: VerbFormCell]]
+    /// The infinitive's English meaning ("to buy"); nil where the course authors none, or in older files.
+    public var gloss: String?
+    /// The infinitive, prefix, stems and principal parts in Latin letters (API_SPEC 2.4): nil together where the
+    /// course authors no romanized stems, and in files published before 2026-12-11.
+    public var infinitiveRomanization: String?
+    public var prefixRomanization: String?
+    public var presentStemRomanization: String?
+    public var pastStemRomanization: String?
+    public var principalPartsRomanization: [String]?
 
-    public init(infinitive: String, prefix: String? = nil, presentStem: String, pastStem: String, principalParts: [String], table: [String: [String: VerbFormCell]]) {
+    public init(
+        infinitive: String, prefix: String? = nil, presentStem: String, pastStem: String, principalParts: [String],
+        table: [String: [String: VerbFormCell]], gloss: String? = nil,
+        infinitiveRomanization: String? = nil, prefixRomanization: String? = nil, presentStemRomanization: String? = nil,
+        pastStemRomanization: String? = nil, principalPartsRomanization: [String]? = nil
+    ) {
+        self.infinitiveRomanization = infinitiveRomanization
+        self.prefixRomanization = prefixRomanization
+        self.presentStemRomanization = presentStemRomanization
+        self.pastStemRomanization = pastStemRomanization
+        self.principalPartsRomanization = principalPartsRomanization
         self.infinitive = infinitive
         self.prefix = prefix
         self.presentStem = presentStem
         self.pastStem = pastStem
         self.principalParts = principalParts
         self.table = table
+        self.gloss = gloss
     }
 }

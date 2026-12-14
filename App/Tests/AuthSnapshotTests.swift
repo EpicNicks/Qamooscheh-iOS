@@ -14,6 +14,10 @@ extension ShellSnapshotTests {
         try renderAuth(await AuthScreenFixtures.login(), name: "auth-login-dark", dark: true)
     }
 
+    func testLoginLargeText() async throws {
+        try renderAuth(await AuthScreenFixtures.login(largeText: true), name: "auth-login-large-text", dark: false)
+    }
+
     func testLoginError() async throws {
         try renderAuth(await AuthScreenFixtures.login(errorAfterSubmit: true), name: "auth-login-error", dark: false)
     }

@@ -302,6 +302,11 @@ final class GoldenTests: XCTestCase {
         {"courseVersion":3,"words":[{"tag":"a","exercises":[{"unitKey":"u1","skillKey":"s1","ordinal":4}]}]}
         """)
         XCTAssertEqual(p.words[0].exercises[0].ordinal, 4)
+        XCTAssertNil(p.words[0].exercises[0].form)
+        let verb = try golden(StarredPracticeResponse.self, """
+        {"courseVersion":45,"words":[{"tag":"خریدن<v>","exercises":[{"unitKey":"u1","skillKey":"s1","ordinal":4,"form":"خریدم<v>"}]}]}
+        """)
+        XCTAssertEqual(verb.words[0].exercises[0].form, "خریدم<v>")
         let f = try golden(SubmitFlashcardsRequest.self, """
         {"submissionId":"66666666-6666-6666-6666-666666666666","courseCode":"fa","occurredAt":"2026-03-01T12:30:45.000Z",
          "inRemix":false,"cards":[{"tag":"a","kind":"self_rated","correct":true},{"tag":"b","kind":"translation","correct":false}]}
@@ -388,6 +393,7 @@ final class GoldenTests: XCTestCase {
     func testSkillArtifact() throws {
         let s = try golden(SkillArtifact.self, """
         {"id":"s1","title":"Greetings","category":"story","arc":"intro","themes":["social"],"commonUsageScore":5,
+         "newLexemes":["salam<interj>"],
          "exercises":[
           {"type":"word_bank","scriptMode":"native","prompt":"Hello","tiles":["سلام","خوبی"],"answer":["سلام"],
            "tags":["salam<interj>"],"alternativeAnswers":[["خوبی"]],"promptRomanization":"salam","answerRomanization":"salam",
@@ -400,10 +406,12 @@ final class GoldenTests: XCTestCase {
         XCTAssertEqual(s.exercises[0].answerVariantAudio?.count, 2)
         XCTAssertNil(s.exercises[0].answerVariantAudio?[1])
         XCTAssertNil(s.exercises[1].tiles)
-        // Older artifacts omit category, exercises' tags, themes.
+        XCTAssertEqual(s.newLexemes, ["salam<interj>"])
+        // Older artifacts omit category, exercises' tags, themes, newLexemes.
         let old = try decode(SkillArtifact.self, #"{"id":"s0","title":"Old"}"#)
         XCTAssertEqual(old.category, .standard)
         XCTAssertEqual(old.exercises, [])
+        XCTAssertEqual(old.newLexemes, [])
     }
 
     func testAudioIndex() throws {
@@ -427,6 +435,30 @@ final class GoldenTests: XCTestCase {
         """)
         XCTAssertEqual(m["salam<interj><spoken>"]?.register, .spoken)
         XCTAssertNil(m["ketab<n>"]?.register)
+        XCTAssertNil(m["ketab<n>"]?.auxiliary)
+        XCTAssertNil(m["ketab<n>"]?.counterparts)
+    }
+
+    // Backend#182: auxiliary and counterparts on a lexeme, the part romanizations on a verb.
+    func testLexemeIndexAuxiliaryAndCounterparts() throws {
+        let m = try golden([String: LexemeIndexEntry].self, """
+        {"geran<adj>":{"gloss":"expensive","romanizationIsAuthored":true,"auxiliary":false,
+          "counterparts":[{"form":"gerun","register":"spoken","romanization":"gerūn"}]},
+         "dorud<interj>":{"gloss":"hello","romanizationIsAuthored":true,"auxiliary":true}}
+        """)
+        XCTAssertEqual(m["geran<adj>"]?.counterparts, [LexemeCounterpart(form: "gerun", register: "spoken", romanization: "gerūn")])
+        XCTAssertEqual(m["dorud<interj>"]?.auxiliary, true)
+        XCTAssertNil(m["dorud<interj>"]?.counterparts)
+    }
+
+    func testVerbIndexPartRomanizations() throws {
+        let v = try golden(VerbIndexEntry.self, """
+        {"infinitive":"kar kardan","prefix":"kar","presentStem":"kon","pastStem":"kard","principalParts":["a","b","c"],
+         "table":{},"infinitiveRomanization":"kār kardan","prefixRomanization":"kār","presentStemRomanization":"kon",
+         "pastStemRomanization":"kard","principalPartsRomanization":["kār kardan","kār kard","kār kon"]}
+        """)
+        XCTAssertEqual(v.infinitiveRomanization, "kār kardan")
+        XCTAssertEqual(v.principalPartsRomanization, ["kār kardan", "kār kard", "kār kon"])
     }
 
     func testVerbIndex() throws {
@@ -435,5 +467,29 @@ final class GoldenTests: XCTestCase {
          "table":{"present":{"1sg":{"written":"miravam","spoken":"miram","negative":"nemiravam","negativeSpoken":"nemiram"}}}}
         """)
         XCTAssertEqual(v.table["present"]?["1sg"]?.spoken, "miram")
+        XCTAssertNil(v.gloss)
+        XCTAssertNil(v.table["present"]?["1sg"]?.writtenRomanization)
+        XCTAssertNil(v.table["present"]?["1sg"]?.negativeSpokenRomanization)
+
+        let r = try golden(VerbIndexEntry.self, """
+        {"infinitive":"raftan","gloss":"to go","presentStem":"rav","pastStem":"raft","principalParts":["raftan","raft","rav"],
+         "table":{"present":{
+           "1s":{"written":"miravam","spoken":"miram","negative":"nemiravam","negativeSpoken":"nemiram",
+                 "writtenRomanization":"mīravam","spokenRomanization":"mīram",
+                 "negativeRomanization":"nemīravam","negativeSpokenRomanization":"nemīram"},
+           "2s":{"written":"miravi","negative":"nemiravi"}}}}
+        """)
+        XCTAssertEqual(r.gloss, "to go")
+        let withRoman = r.table["present"]?["1s"]
+        XCTAssertEqual(withRoman?.writtenRomanization, "mīravam")
+        XCTAssertEqual(withRoman?.spokenRomanization, "mīram")
+        XCTAssertEqual(withRoman?.negativeRomanization, "nemīravam")
+        XCTAssertEqual(withRoman?.negativeSpokenRomanization, "nemīram")
+        let without = r.table["present"]?["2s"]
+        XCTAssertEqual(without?.written, "miravi")
+        XCTAssertNil(without?.writtenRomanization)
+        XCTAssertNil(without?.spokenRomanization)
+        XCTAssertNil(without?.negativeRomanization)
+        XCTAssertNil(without?.negativeSpokenRomanization)
     }
 }

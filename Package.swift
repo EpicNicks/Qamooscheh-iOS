@@ -1,0 +1,29 @@
+// swift-tools-version: 5.9
+// For building on Linux/WSL with xtool (see xtool.yml). CI and Xcode use project.yml via XcodeGen.
+import PackageDescription
+
+let package = Package(
+    name: "Qamooscheh",
+    platforms: [.iOS(.v17), .macOS(.v14)],
+    products: [
+        .library(name: "Qamooscheh", targets: ["Qamooscheh"]),
+    ],
+    dependencies: [
+        .package(path: "Packages/QDesign"),
+        .package(path: "Packages/QFeatures"),
+        .package(url: "https://github.com/google/GoogleSignIn-iOS", exact: "9.2.0"),
+    ],
+    targets: [
+        .target(
+            name: "Qamooscheh",
+            dependencies: [
+                "QDesign", "QFeatures",
+                .product(name: "GoogleSignIn", package: "GoogleSignIn-iOS"),
+            ],
+            path: "App/Sources",
+            // SwiftPM links AppAuth as a static archive; without -ObjC the linker drops category-only members such as
+            // OIDAuthorizationService+IOS, and Google sign-in dies with "unrecognized selector" when it presents.
+            linkerSettings: [.unsafeFlags(["-Xlinker", "-ObjC"])]
+        ),
+    ]
+)

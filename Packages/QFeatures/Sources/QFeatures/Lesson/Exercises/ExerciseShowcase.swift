@@ -70,10 +70,10 @@ public struct ExerciseShowcase: View {
     private var content: some View {
         switch scenario {
         case .promptJapanese:
-            ExercisePrompt(exercise: ExerciseShowcase.jaPrompt, courseCode: "ja", hasVoice: true)
+            ExercisePrompt(exercise: ExerciseShowcase.jaPrompt, courseCode: "ja", canPlay: true)
                 .environment(\.lessonTextLook, look(ExerciseShowcase.japanese))
         case .promptPersian:
-            ExercisePrompt(exercise: ExerciseShowcase.faPrompt, courseCode: "fa", hasVoice: false)
+            ExercisePrompt(exercise: ExerciseShowcase.faPrompt, courseCode: "fa", canPlay: false)
                 .environment(\.lessonTextLook, look(ExerciseShowcase.persian))
         case .bankEmpty:
             WordBankExercise(exercise: ExerciseShowcase.jaBank, courseCode: "ja", shuffled: [3, 1, 0, 2])

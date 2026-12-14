@@ -2,6 +2,7 @@ import SwiftUI
 import QModel
 import QDomain
 import QDesign
+import QData
 import Combine
 
 // The five tab bodies behind the app's TabView. Each owns its NavigationStack path; pushes use `AppRoute`.
@@ -49,7 +50,11 @@ public struct LearnTab: View {
         .onReceive(shell.$bootstrap.compactMap { $0 }) { bootstrap in
             Task { await host.bootstrapChanged(bootstrap) }
         }
+        .onReceive(NotificationCenter.default.publisher(for: ReaderCompletionRefresh.notification)) { _ in
+            Task { await shell.refresh() }
+        }
         .onReceive(NotificationCenter.default.publisher(for: LessonSubmitRefresh.notification)) { note in
+            if let key = LessonSubmitRefresh.completedSkillKey(in: note) { host.lessonFinished(key) }
             if let key = LessonSubmitRefresh.stowCleared(in: note) {
                 Task { await host.stowCleared(key) }
             }
@@ -90,16 +95,38 @@ public struct LibraryTab: View {
 public struct ReviewTab: View {
     @ObservedObject private var shell: SignedInShell
     @State private var path: [AppRoute] = []
+    @StateObject private var roughSpots: RoughSpotsAvailability
+    @Environment(\.startLesson) private var startLesson
 
     public init(shell: SignedInShell) {
         self.shell = shell
+        _roughSpots = StateObject(wrappedValue: RoughSpotsAvailability(source: shell.app?.roughSpots))
     }
 
     public var body: some View {
         NavigationStack(path: $path) {
-            List(AppRoute.reviewEntries, id: \.self) { route in
-                NavigationLink(value: route) { Text(route.title) }
-                    .frame(minHeight: 44)
+            List {
+                ForEach(AppRoute.reviewEntries, id: \.self) { route in
+                    NavigationLink(value: route) { Text(route.title) }
+                        .frame(minHeight: 44)
+                }
+                // Not a pushed screen: it opens the Repack cover through the root's lesson cover.
+                Button(action: { startLesson(LessonRoute.forRoughSpots()) }) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Rough spots")
+                        if !roughSpots.available {
+                            Text(roughSpotsEmptyCaption).font(.caption).foregroundColor(.secondary)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                }
+                .disabled(!roughSpots.available)
+                .accessibilityHint(roughSpots.available ? "Starts a Repack of the words you keep missing" : roughSpotsEmptyCaption)
+            }
+            .task { await roughSpots.refresh() }
+            .refreshable { await roughSpots.refresh() }
+            .onReceive(NotificationCenter.default.publisher(for: LessonSubmitRefresh.notification)) { _ in
+                Task { await roughSpots.refresh() }
             }
             .navigationTitle("Review")
             .navigationDestination(for: AppRoute.self) { route in
@@ -152,16 +179,29 @@ struct AppRouteDestination: View {
     let route: AppRoute
     @ObservedObject var shell: SignedInShell
     @Binding var path: [AppRoute]
-    @Environment(\.startLesson) private var startLesson
+    @Environment(\.startLesson) private var rootStartLesson
+
+    /// Opens a lesson from this tab, first putting the stack where the lesson's origin returns to (a library page
+    /// pops the story reader above it instead of leaving it behind the cover).
+    private func startLesson(_ lesson: LessonRoute) {
+        path = lesson.origin.stackForLesson(path)
+        rootStartLesson(lesson)
+    }
 
     var body: some View {
         switch route {
         case .themes:
             LibraryView(
                 model: shell.library, onOpenTopic: { path.append(.topic($0)) },
-                onRemix: { startLesson(LessonRoute.forRemix(themeIds: $0)) })
+                onRemix: { startLesson(LessonRoute.forRemix(themeIds: $0.themeIds, includeRoughSpots: $0.includeRoughSpots).from(.themes)) },
+                roughSpots: shell.app?.roughSpots,
+                onOpenSideLibrary: { path.append(.sideLibrary($0)) })
+        case .sideLibrary(let kind):
+            SideLibraryDestination(
+                shell: shell, kind: kind,
+                navigator: AppPathNavigator(origin: .sideLibrary(kind), startLesson: startLesson, push: { path.append($0) }))
         case .topic(let id):
-            TopicDestination(themeId: id, shell: shell)
+            TopicDestination(themeId: id, shell: shell, startLesson: startLesson)
         case .glossary:
             GlossaryDestination(shell: shell)
         case .flashcards:
@@ -182,6 +222,10 @@ struct AppRouteDestination: View {
             HelpView()
         case .about:
             AboutView(version: appVersion())
+        case .storyReader(let unitKey, let skillKey, let practice, let origin):
+            StoryReaderDestination(
+                shell: shell, unitKey: unitKey, skillKey: skillKey, practice: practice, origin: origin,
+                startLesson: startLesson)
         case .shareStreak:
             ShareCardPreview(content: ShareCardContent(kind: .streak, streakDays: shell.streakDays))
                 .navigationTitle(route.title)
@@ -193,16 +237,63 @@ struct AppRouteDestination: View {
     }
 }
 
+/// The story reader; its button opens the story's existing cloze lessons through the root's lesson cover.
+struct StoryReaderDestination: View {
+    @StateObject private var model: StoryReaderModel
+    private let unitKey: String
+    private let skillKey: String
+    private let practice: Bool
+    private let origin: LessonOrigin
+    private let startLesson: (LessonRoute) -> Void
+
+    init(
+        shell: SignedInShell, unitKey: String, skillKey: String, practice: Bool = false, origin: LessonOrigin = .path,
+        startLesson: @escaping (LessonRoute) -> Void
+    ) {
+        self.practice = practice
+        self.origin = origin
+        self.startLesson = startLesson
+        self.unitKey = unitKey
+        self.skillKey = skillKey
+        let app = shell.app
+        _model = StateObject(wrappedValue: StoryReaderModel(
+            unitKey: unitKey, skillKey: skillKey, services: app?.storyReader, starred: shell.vocabulary,
+            userId: { await app?.currentUserId() }))
+    }
+
+    var body: some View {
+        StoryReaderScreen(model: model, onCloze: { startLesson(LessonRoute(unitKey: unitKey, skillKey: skillKey, practice: practice, origin: origin)) })
+    }
+}
+
+/// A story or listening page. A lesson opens like a tap on the road: a story in its reader, a listening lesson in the
+/// lesson player, a finished one as local practice. The library is unlocked by unit, so the rows it lets through are open.
+struct SideLibraryDestination: View {
+    @StateObject private var model: SideLibraryModel
+    private let navigator: PathNavigator
+
+    init(shell: SignedInShell, kind: SideLibraryKind, navigator: PathNavigator) {
+        self.navigator = navigator
+        _model = StateObject(wrappedValue: SideLibraryModel(
+            kind: kind, repository: shell.app?.path?.repository, bootstrap: { [weak shell] in shell?.bootstrap }))
+    }
+
+    var body: some View {
+        SideLibraryView(model: model, onOpen: { navigator.openSide($0, locked: false) })
+    }
+}
+
 struct TopicDestination: View {
     @StateObject private var model: TopicModel
-    @Environment(\.startLesson) private var startLesson
+    private let startLesson: (LessonRoute) -> Void
 
-    init(themeId: String, shell: SignedInShell) {
+    init(themeId: String, shell: SignedInShell, startLesson: @escaping (LessonRoute) -> Void) {
+        self.startLesson = startLesson
         _model = StateObject(wrappedValue: TopicModel(themeId: themeId, source: shell.app?.themes))
     }
 
     var body: some View {
-        TopicView(model: model, onStartLesson: { startLesson(LessonRoute(skillKey: $0)) })
+        TopicView(model: model, onStartLesson: { startLesson(LessonRoute(skillKey: $0, origin: .topic)) })
     }
 }
 
@@ -224,7 +315,13 @@ struct VocabularyDestination: View {
 
     /// An empty `unitKey` offers the whole course.
     init(shell: SignedInShell, unitKey: String, skillKey: String?) {
-        _model = StateObject(wrappedValue: SkillVocabularyModel(store: shell.vocabulary, unitKey: unitKey, skillKey: skillKey))
+        var vowelMarks: (@Sendable () async -> Bool)?
+        if let app = shell.app {
+            let live = ClozeSettings.live(app: app)
+            vowelMarks = { await live.load().prefs.showVowelMarks }
+        }
+        _model = StateObject(wrappedValue: SkillVocabularyModel(
+            store: shell.vocabulary, unitKey: unitKey, skillKey: skillKey, vowelMarks: vowelMarks))
     }
 
     var body: some View {

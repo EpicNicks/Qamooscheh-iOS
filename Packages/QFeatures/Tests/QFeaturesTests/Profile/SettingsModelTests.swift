@@ -209,8 +209,8 @@ final class SettingsModelTests: XCTestCase {
 private final class StubPreviewer: VoicePreviewing {
     var hasVoice = true
     var played: [String] = []
-    func preview(text: String, languageTag: String) -> Bool {
-        played.append(text + "|" + languageTag)
+    func preview(key: String) -> Bool {
+        played.append(key)
         return hasVoice
     }
     func stop() {}
@@ -257,19 +257,19 @@ final class SettingsAccountVoiceTests: XCTestCase {
         XCTAssertNil(model.signOutError)
     }
 
-    func testPreviewSpeaksSample() {
+    func testPreviewPlaysTheVoicesRecording() {
         let previewer = StubPreviewer()
-        let voice = SettingsVoice(id: "v1", label: "One", sampleText: "Salam", sampleLanguage: "fa-IR")
+        let voice = SettingsVoice(id: "v1", label: "One", sampleText: "Salam", sampleKey: "course/fa/v3/audio/a.mp3")
         let model = makeModel(voices: [voice], previewer: previewer)
         model.previewVoice(voice)
-        XCTAssertEqual(previewer.played, ["Salam|fa-IR"])
+        XCTAssertEqual(previewer.played, ["course/fa/v3/audio/a.mp3"])
         XCTAssertNil(model.previewNotice)
     }
 
-    func testPreviewWithoutDeviceVoiceSaysSo() {
+    func testPreviewThatCannotPlaySaysSo() {
         let previewer = StubPreviewer()
         previewer.hasVoice = false
-        let voice = SettingsVoice(id: "v1", label: "One", sampleText: "Salam", sampleLanguage: "fa-IR")
+        let voice = SettingsVoice(id: "v1", label: "One", sampleText: "Salam", sampleKey: "course/fa/v3/audio/a.mp3")
         let model = makeModel(voices: [voice], previewer: previewer)
         model.previewVoice(voice)
         XCTAssertNotNil(model.previewNotice)

@@ -20,6 +20,26 @@ public extension EnvironmentValues {
         get { self[LessonTextLookKey.self] }
         set { self[LessonTextLookKey.self] = newValue }
     }
+
+    /// The word the current saved-words practice exercise drills (`ExerciseInstance.focusTag`), highlighted wherever it's written.
+    var practiceFocusTag: String? {
+        get { self[PracticeFocusTagKey.self] }
+        set { self[PracticeFocusTagKey.self] = newValue }
+    }
+
+    /// The current exercise's lesson's new words (`ExerciseInstance.newLexemes`), highlighted and free to reveal.
+    var lessonNewLexemes: Set<String> {
+        get { self[LessonNewLexemesKey.self] }
+        set { self[LessonNewLexemesKey.self] = newValue }
+    }
+}
+
+private struct PracticeFocusTagKey: EnvironmentKey {
+    static let defaultValue: String? = nil
+}
+
+private struct LessonNewLexemesKey: EnvironmentKey {
+    static let defaultValue: Set<String> = []
 }
 
 private struct WordFramesKey: PreferenceKey {
@@ -33,10 +53,10 @@ private struct GapKey: LayoutValueKey {
     static let defaultValue = false
 }
 
-/// Flows its subviews in lines, bottom-aligned within a line, right-to-left when `rtl`.
-/// A custom Layout cannot read the layout direction, so the caller passes it.
+/// Flows its subviews in lines, bottom-aligned within a line, from the leading edge. SwiftUI mirrors a
+/// custom Layout's placements in a right-to-left environment, so the words run right to left there by
+/// themselves; placing them from the right as well flipped Persian back to left to right (issue #30).
 struct WordFlowLayout: Layout {
-    var rtl: Bool
     var centered: Bool
     var lineSpacing: CGFloat = 2
 
@@ -49,13 +69,13 @@ struct WordFlowLayout: Layout {
         let natural = list.reduce(CGFloat(0)) { $0 + $1.size.width }
         let width: CGFloat
         if let w = proposal.width, w.isFinite { width = w } else { width = natural }
-        let frames = WordFlowGeometry.frames(items: list, width: width, rtl: rtl, centered: centered, lineSpacing: lineSpacing)
+        let frames = WordFlowGeometry.frames(items: list, width: width, rtl: false, centered: centered, lineSpacing: lineSpacing)
         return CGSize(width: width, height: WordFlowGeometry.height(of: frames))
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         let list = items(subviews)
-        let frames = WordFlowGeometry.frames(items: list, width: bounds.width, rtl: rtl, centered: centered, lineSpacing: lineSpacing)
+        let frames = WordFlowGeometry.frames(items: list, width: bounds.width, rtl: false, centered: centered, lineSpacing: lineSpacing)
         for (i, subview) in subviews.enumerated() {
             let f = frames[i]
             subview.place(at: CGPoint(x: bounds.minX + f.minX, y: bounds.minY + f.minY), anchor: .topLeading, proposal: ProposedViewSize(f.size))
@@ -78,6 +98,8 @@ public struct AnnotatedText: View {
     private let onTip: ((WordTip) -> Void)?
 
     @Environment(\.lessonTextLook) private var look
+    @Environment(\.practiceFocusTag) private var focusTag
+    @Environment(\.lessonNewLexemes) private var newLexemes
     @Environment(\.colorScheme) private var colorScheme
     @State private var frames: [Int: CGRect] = [:]
 
@@ -99,23 +121,32 @@ public struct AnnotatedText: View {
     }
 
     public var body: some View {
-        let plan = planAnnotatedText(text, scriptMode: scriptMode, tags: tags, look: look)
+        // New words are marked on prompt words, not on word-bank tiles (no onTip).
+        let plan = planAnnotatedText(text, scriptMode: scriptMode, tags: tags, look: look, focusTag: focusTag, newLexemes: onTip == nil ? [] : newLexemes)
         let palette = colorScheme == .dark ? AppPalette.dark : AppPalette.light
         let ink = Color(argb: palette.text)
         let muted = Color(argb: palette.textMuted)
+        let marker = Color(argb: palette.warningBg)
+        let fresh = Color(argb: palette.infoBg)
         let font = DirectionalText.font(size: fontSize * plan.fontScale, rtl: plan.rtl, family: persianFamily)
         Group {
             if plan.kind == .ruby {
-                rubyBody(plan, font: font, ink: ink, muted: muted)
+                rubyBody(plan, font: font, ink: ink, muted: muted, marker: marker, fresh: fresh)
             } else {
-                inlineBody(plan, font: font, ink: ink)
+                inlineBody(plan, font: font, ink: ink, marker: marker, fresh: fresh)
             }
         }
         .directionalText(rtl: plan.rtl)
     }
 
+    /// The practice word's marker, else a new word's blue, behind the word.
+    private func highlight(_ run: AnnotatedRun, marker: Color, fresh: Color) -> Color? {
+        if run.isFocus { return marker }
+        return run.isNew ? fresh : nil
+    }
+
     // One Text, so Persian letters still join across the tappable words.
-    private func inlineBody(_ plan: AnnotatedPlan, font: Font, ink: Color) -> some View {
+    private func inlineBody(_ plan: AnnotatedPlan, font: Font, ink: Color, marker: Color, fresh: Color) -> some View {
         var attributed = AttributedString()
         for run in plan.runs {
             var piece = AttributedString(run.text)
@@ -124,6 +155,7 @@ public struct AnnotatedText: View {
                 piece.underlineStyle = .single
                 piece.foregroundColor = ink
             }
+            if let color = highlight(run, marker: marker, fresh: fresh) { piece.backgroundColor = color }
             attributed.append(piece)
         }
         let alignment: Alignment = plan.centered ? .center : .leading
@@ -142,10 +174,10 @@ public struct AnnotatedText: View {
     }
 
     // A reading over every word, a blank one where there's none, so the line doesn't jump.
-    private func rubyBody(_ plan: AnnotatedPlan, font: Font, ink: Color, muted: Color) -> some View {
-        WordFlowLayout(rtl: plan.rtl, centered: plan.centered) {
+    private func rubyBody(_ plan: AnnotatedPlan, font: Font, ink: Color, muted: Color, marker: Color, fresh: Color) -> some View {
+        WordFlowLayout(centered: plan.centered) {
             ForEach(plan.runs, id: \.index) { run in
-                runView(run, font: font, ink: ink, muted: muted)
+                runView(run, font: font, ink: ink, muted: muted, marker: marker, fresh: fresh)
             }
         }
         .frame(maxWidth: .infinity)
@@ -153,7 +185,7 @@ public struct AnnotatedText: View {
     }
 
     @ViewBuilder
-    private func runView(_ run: AnnotatedRun, font: Font, ink: Color, muted: Color) -> some View {
+    private func runView(_ run: AnnotatedRun, font: Font, ink: Color, muted: Color, marker: Color, fresh: Color) -> some View {
         if !run.isWord {
             Text(run.text).font(font).foregroundStyle(ink).flowGap(run.isGap)
         } else {
@@ -162,6 +194,7 @@ public struct AnnotatedText: View {
                     .font(.system(size: 11))
                     .foregroundStyle(muted)
                 Text(run.text).font(font).foregroundStyle(ink)
+                    .background(highlight(run, marker: marker, fresh: fresh) ?? Color.clear)
             }
             if onTip != nil && run.isTappable {
                 cell

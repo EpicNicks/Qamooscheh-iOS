@@ -68,6 +68,9 @@ public struct GraderResponse: Codable, Equatable, Sendable {
     /// The grader's English line for each xpReasons code, same order and length. nil from an older grader.
     public var xpLines: [String]?
     public var separatorEdits: [SeparatorEditResponse]?
+    /// Persian, issue #167: present only on an Incorrect verdict; older grader builds omit them.
+    public var closestAnswer: String?
+    public var closestAnswerIndex: Int?
 
     public init(
         verdict: String?,
@@ -80,7 +83,9 @@ public struct GraderResponse: Codable, Equatable, Sendable {
         separatorEdits: [SeparatorEditResponse]? = nil,
         xpBase: Int? = nil,
         xpReasons: [String]? = nil,
-        xpLines: [String]? = nil
+        xpLines: [String]? = nil,
+        closestAnswer: String? = nil,
+        closestAnswerIndex: Int? = nil
     ) {
         self.verdict = verdict
         self.matchedAnswer = matchedAnswer
@@ -93,10 +98,12 @@ public struct GraderResponse: Codable, Equatable, Sendable {
         self.xpBase = xpBase
         self.xpReasons = xpReasons
         self.xpLines = xpLines
+        self.closestAnswer = closestAnswer
+        self.closestAnswerIndex = closestAnswerIndex
     }
 
     private enum CodingKeys: String, CodingKey {
-        case verdict, matchedAnswer, correct, acceptedWithCorrection, reasons, error, xp, separatorEdits, xpBase, xpReasons, xpLines
+        case verdict, matchedAnswer, correct, acceptedWithCorrection, reasons, error, xp, separatorEdits, xpBase, xpReasons, xpLines, closestAnswer, closestAnswerIndex
     }
 
     public init(from decoder: Decoder) throws {
@@ -112,5 +119,7 @@ public struct GraderResponse: Codable, Equatable, Sendable {
         xpBase = try c.decodeIfPresent(Int.self, forKey: .xpBase)
         xpReasons = try c.decodeIfPresent([String].self, forKey: .xpReasons)
         xpLines = try c.decodeIfPresent([String].self, forKey: .xpLines)
+        closestAnswer = try c.decodeIfPresent(String.self, forKey: .closestAnswer)
+        closestAnswerIndex = try c.decodeIfPresent(Int.self, forKey: .closestAnswerIndex)
     }
 }

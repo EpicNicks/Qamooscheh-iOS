@@ -35,14 +35,18 @@ public struct LessonDependencies {
     public var savePrefs: (LocalPrefs) -> Void
     /// Persists the one server pref the lesson changes (text mode).
     public var saveScriptMode: (ScriptMode) -> Void
-    public var speech: SpeechService?
+    /// Plays the lesson's recordings (prompts, answers, tiles, listening); nil leaves every play button doing nothing.
+    public var recordings: RecordingPlaying?
+    /// Whether the media volume is too low to hear a listening play; nil never warns.
+    public var mediaVolume: MediaVolumeReading?
+    /// Which recording to play: the course's lexemes and voice order. There is no text-to-speech.
+    public var audio: LessonAudio
     public var courseHints: [String: WordHint]
     public var onFeedback: (FeedbackEvent) -> Void
     /// Plays each feedback event's sound and haptic as the learner's prefs allow; nil plays nothing (tests).
     public var effects: FeedbackEffects?
-    public var onInstallVoice: () -> Void
-    /// Builds the report form for the answer under review; nil hides "Report".
-    public var makeReportModel: ((FeedbackReview) -> ReportIssueModel)?
+    /// Sends a learner's exercise report (POST /v1/exercise-reports); nil hides "Report".
+    public var sendReport: ((SubmitExerciseReportRequest) async throws -> Void)?
     /// The clock (latency, session timestamps).
     public var now: () -> Date
     /// Sends a checkpoint; nil (or a throw) leaves the answers in place with a retry.
@@ -65,12 +69,13 @@ public struct LessonDependencies {
         loadExtras: @escaping @Sendable () async -> LessonResultsExtras = { LessonResultsExtras.none },
         savePrefs: @escaping (LocalPrefs) -> Void = { _ in },
         saveScriptMode: @escaping (ScriptMode) -> Void = { _ in },
-        speech: SpeechService? = nil,
         courseHints: [String: WordHint] = emptyHintMap,
         onFeedback: @escaping (FeedbackEvent) -> Void = { _ in },
         effects: FeedbackEffects? = nil,
-        onInstallVoice: @escaping () -> Void = {},
-        makeReportModel: ((FeedbackReview) -> ReportIssueModel)? = nil,
+        sendReport: ((SubmitExerciseReportRequest) async throws -> Void)? = nil,
+        recordings: RecordingPlaying? = nil,
+        mediaVolume: MediaVolumeReading? = nil,
+        audio: LessonAudio = .none,
         now: @escaping () -> Date = { Date() },
         submitCheckpoint: CheckpointSubmitFunction? = nil,
         newSubmissionId: @escaping () -> String = { UUID().uuidString.lowercased() },
@@ -89,12 +94,13 @@ public struct LessonDependencies {
         self.loadExtras = loadExtras
         self.savePrefs = savePrefs
         self.saveScriptMode = saveScriptMode
-        self.speech = speech
+        self.recordings = recordings
+        self.mediaVolume = mediaVolume
+        self.audio = audio
         self.courseHints = courseHints
         self.onFeedback = onFeedback
         self.effects = effects
-        self.onInstallVoice = onInstallVoice
-        self.makeReportModel = makeReportModel
+        self.sendReport = sendReport
         self.now = now
         self.submitCheckpoint = submitCheckpoint
         self.newSubmissionId = newSubmissionId
@@ -106,6 +112,14 @@ public struct LessonDependencies {
 public enum PlaceholderGraderSource {
     public static var grader: Grader? { nil }
     public static var gradingOnDevice: Bool { false }
+}
+
+/// The low-volume warning's two dialogs (features.yaml listening-low-volume-warning, listening-low-volume-ignore).
+public enum VolumeWarning: Equatable {
+    /// "Your volume seems to be low. Raise it?" with the volume slider, Ok and Ignore.
+    case low
+    /// "Ignore low volume warning?": Ignore, or Ignore for rest of this lesson.
+    case ignoreHowLong
 }
 
 public enum LessonPhase: Equatable {
@@ -145,6 +159,12 @@ public final class LessonSession: ObservableObject {
     /// Word bank / match: the built answer, or nil until every tile is placed.
     @Published public private(set) var tileAnswer: String?
     @Published public private(set) var usedHint = false
+    /// A listening take is running: both play buttons stay locked until it ends, so stopping each play early can't give free plays.
+    @Published public private(set) var listenPlaying = false
+    /// The last listening play could not be loaded or broke off; it was not counted.
+    @Published public private(set) var listenFailed = false
+    /// The low-volume warning on screen, if any (features.yaml listening-low-volume-warning). No play starts while it is up.
+    @Published public private(set) var volumeWarning: VolumeWarning?
     /// A bumped value re-creates the exercise views, so a retry of the same exercise starts fresh.
     @Published public private(set) var exerciseRound = 0
     /// Each story line's first answer, right or not, by ordinal: the transcript's marks.
@@ -154,6 +174,10 @@ public final class LessonSession: ObservableObject {
     /// Why the last checkpoint submit failed; the answers are kept and the learner can try again.
     @Published public private(set) var checkpointError: String?
 
+    /// "Ignore": the next listening play goes through without the warning.
+    private var volumeIgnoredOnce = false
+    /// "Ignore for rest of this lesson": no warning until this lesson ends.
+    private var volumeIgnoredForLesson = false
     private var keyboardMethod: InputMethod?
     private var shownAt: Date
     private var finishing = false
@@ -161,6 +185,11 @@ public final class LessonSession: ObservableObject {
     private var deliveryTask: Task<Void, Never>?
     /// A checkpoint's answers by instance key. Not marked and not saved to disk: all sent at the end, or lost on leaving.
     private var checkpointAnswers: [String: String] = [:]
+    /// The plays behind each listening answer of a checkpoint (instance key to playsUsed).
+    private var checkpointPlays: [String: Int] = [:]
+    /// The prompt recordings each exercise has played so far (instance key to version-root-relative paths), for a report.
+    /// Only listening prompts play a recording; every other prompt and every answer is spoken by the voice, so cites no file.
+    private var playedPromptTakes: [String: [String]] = [:]
     private var checkpointSubmissionId: String
     /// Stamped on the first send and reused by every retry, like the submission id.
     private var checkpointOccurredAt: Date?
@@ -213,6 +242,7 @@ public final class LessonSession: ObservableObject {
         if setup.checkpoint != nil, let saved = dependencies.checkpointDraft.load(),
            !saved.answers.isEmpty, Set(saved.answers.keys) == Set(setup.instances.map { $0.key }) {
             checkpointAnswers = saved.answers
+            checkpointPlays = saved.plays ?? [:]
             checkpointSubmissionId = saved.submissionId
             checkpointOccurredAt = saved.occurredAt
             while !engine.state.finished && !engine.state.queue.isEmpty { engine.advancePastCurrent() }
@@ -261,24 +291,50 @@ public final class LessonSession: ObservableObject {
         LessonScreenLogic.canCheck(typeIn: isTypeIn, typed: typed, keyboardPending: inAppKeyboard ? keyboardPending : nil, tileAnswer: tileAnswer)
     }
     public var showsSyncNote: Bool { !engine.gradingOnDevice && !setup.isCheckpoint }
-    public var hasVoice: Bool {
-        guard let speech = deps.speech, let info = Languages.languageInfo(setup.courseCode) else { return false }
-        return speech.hasVoice(info.speechTag)
-    }
     public var textLook: LessonTextLook {
         LessonScreenLogic.textLook(prefs: prefs, serverPrefs: serverPrefs, courseCode: setup.courseCode, hints: deps.courseHints)
     }
-    public var canPlayAnswer: Bool { review != nil && deps.speech != nil }
-    /// The report form for the answer under review; nil when there is nothing to report on or no report channel is wired.
-    public var reportModelFactory: (() -> ReportIssueModel)? {
-        guard let make = deps.makeReportModel, let shown = review else { return nil }
-        return { make(shown) }
+    /// Whether the review's answer has a recording to play (there is no text-to-speech).
+    public var canPlayAnswer: Bool {
+        guard let shown = review, deps.recordings != nil else { return false }
+        return !answerKeys(shown).isEmpty
+    }
+    /// Whether the prompt has a recording to play: its play buttons show only then.
+    public var canPlayPrompt: Bool {
+        guard let current = instance else { return false }
+        return !storeKeys(Recordings.recordingCandidates(current.exercise.promptAudio, choice: deps.audio.choice(speaker: current.exercise.speaker))).isEmpty
+    }
+    /// The report form for the answer under review (its stage from the verdict); nil when there is nothing to report on or no report channel is wired.
+    public var reportForm: ExerciseReportForm? {
+        guard let shown = review else { return nil }
+        return reportForm(shown.instance, submittedText: shown.submittedText, stage: reportStage(feedbackKind(shown.feedback.verdict)))
+    }
+
+    /// The report form for the exercise still being asked; nil once it's answered or when no report channel is wired.
+    public var askedReportForm: ExerciseReportForm? {
+        guard review == nil, phase == .active, let current = engine.state.current else { return nil }
+        return reportForm(current, submittedText: nil, stage: .unanswered)
+    }
+
+    private func reportForm(_ reported: ExerciseInstance, submittedText: String?, stage: ExerciseReportStage) -> ExerciseReportForm? {
+        guard let send = deps.sendReport, !reported.exercise.tags.isEmpty else { return nil }
+        // The answer is spoken by the voice, never a recording, so an answered report adds no answer takes.
+        let audio = reportPlayedPaths(promptTakes: playedPromptTakes[reported.key] ?? [], answerTakes: [], answered: submittedText != nil)
+        let version = setup.courseVersion
+        return ExerciseReportForm(
+            stage: stage,
+            build: { reasons, details in
+                exerciseReportRequest(instance: reported, submittedText: submittedText, reasons: reasons, details: details, courseVersion: version, audioFiles: audio)
+            },
+            submit: { request in try await send(request) }
+        )
     }
 
     /// Tells the host a feedback event happened and plays its sound and haptic.
     private func emit(_ event: FeedbackEvent) {
         deps.onFeedback(event)
-        deps.effects?.play(event, prefs: prefs, isSpeaking: deps.speech?.isSpeaking ?? false)
+        // The answer's recording starts after its sound, so nothing is playing yet to keep the sound quiet over.
+        deps.effects?.play(event, prefs: prefs, isSpeaking: false)
     }
 
     // MARK: Answering
@@ -326,6 +382,7 @@ public final class LessonSession: ObservableObject {
             recordCheckpointAnswer(current, text)
             return
         }
+        if current.listening { deps.recordings?.stop() }
         let latency = max(0, Int(deps.now().timeIntervalSince(shownAt) * 1000))
         guard let outcome = engine.submit(text, usedHint: usedHint, latencyMs: latency) else { return }
         if setup.story != nil {
@@ -333,7 +390,7 @@ public final class LessonSession: ObservableObject {
             // A story is read once through: a missed line is not asked again.
             engine.dropFromQueue(key: current.key)
         }
-        let shown = FeedbackReview(feedback: outcome.feedback, instance: current, submittedText: text, xp: outcome.xpGained)
+        let shown = FeedbackReview(feedback: outcome.feedback, instance: current, submittedText: text, xp: outcome.xpGained, extraPlays: outcome.extraPlays)
         review = shown
         switch outcome.feedback.verdict {
         case .correct, .acceptedWithCorrection: emit(.correct)
@@ -346,6 +403,8 @@ public final class LessonSession: ObservableObject {
     /// No marking mid-checkpoint (Android submit): record the answer and move straight on.
     private func recordCheckpointAnswer(_ current: ExerciseInstance, _ text: String) {
         checkpointAnswers[current.key] = text
+        if current.listening { deps.recordings?.stop() }
+        if current.listening { checkpointPlays[current.key] = Listening.playsUsed(current.plays) }
         engine.advancePastCurrent()
         resetAnswer()
         if engine.state.finished {
@@ -353,7 +412,7 @@ public final class LessonSession: ObservableObject {
             let occurredAt = checkpointOccurredAt ?? deps.now()
             checkpointOccurredAt = occurredAt
             deps.checkpointDraft.save(CheckpointDraft(
-                submissionId: checkpointSubmissionId, occurredAt: occurredAt, answers: checkpointAnswers))
+                submissionId: checkpointSubmissionId, occurredAt: occurredAt, answers: checkpointAnswers, plays: checkpointPlays))
         } else {
             rebuildKeyboard()
             exerciseShown()
@@ -371,7 +430,7 @@ public final class LessonSession: ObservableObject {
         let occurredAt = checkpointOccurredAt ?? deps.now()
         checkpointOccurredAt = occurredAt
         let request = CheckpointLogic.request(
-            info: info, instances: setup.instances, answers: checkpointAnswers,
+            info: info, instances: setup.instances, answers: checkpointAnswers, plays: checkpointPlays,
             submissionId: checkpointSubmissionId, occurredAt: occurredAt
         )
         let send = deps.submitCheckpoint
@@ -416,7 +475,7 @@ public final class LessonSession: ObservableObject {
 
     /// Autoplay of the prompt, once per exercise shown (Android LaunchedEffect on instance.key).
     public func exerciseShown() {
-        guard serverPrefs.autoplayAudio, let current = engine.state.current, review == nil else { return }
+        guard serverPrefs.autoplayAudio, let current = engine.state.current, review == nil, !current.listening else { return }
         if Languages.isNativeText(setup.courseCode, current.exercise.prompt) { playPrompt(slow: false) }
     }
 
@@ -528,9 +587,9 @@ public final class LessonSession: ObservableObject {
         await deliveryTask?.value
     }
 
-    /// Leaving the lesson: stops speech, and drops the draft of a lesson abandoned part way.
+    /// Leaving the lesson: stops any recording, and drops the draft of a lesson abandoned part way.
     public func leave() {
-        deps.speech?.stop()
+        deps.recordings?.stop()
         if phase == .active || phase == .checkpointReady { deps.checkpointDraft.clear() }
         if phase == .active {
             deps.draft.clear()
@@ -605,26 +664,172 @@ public final class LessonSession: ObservableObject {
 
     // MARK: Audio
 
+    /// Presses the listening ready screen's button (features.yaml listening-ready-screen): the question's first play, at
+    /// normal speed, and the question shows. At low volume the warning shows instead and nothing is pressed.
+    public func startListening() {
+        guard review == nil, phase == .active, let current = engine.state.current, current.awaitingFirstPlay, !listenPlaying else { return }
+        guard volumeAllowsPlay() else { return }
+        engine.startListening(key: current.key)
+        if setup.checkpoint == nil { activeDraft.save(engine.state) }
+        playListen(slow: false)
+    }
+
+    /// Plays the current listening exercise's recording (Backend#44): only the recording, never speech, and slow replays count too.
+    /// A play is charged when the take finishes; one that fails or is cut off costs nothing. Does nothing while a take runs or once the three are used.
+    /// At low volume the warning shows instead.
+    public func playListening(slow: Bool) {
+        guard review == nil, phase == .active, let current = engine.state.current, current.listening, current.playsLeft > 0, !listenPlaying else { return }
+        guard volumeAllowsPlay() else { return }
+        playListen(slow: slow)
+    }
+
+    /// Whether a listening play may start now; if not, the low-volume warning is up.
+    private func volumeAllowsPlay() -> Bool {
+        if volumeIgnoredForLesson { return true }
+        if volumeIgnoredOnce {
+            volumeIgnoredOnce = false
+            return true
+        }
+        guard let volume = deps.mediaVolume, volume.isLow else { return true }
+        volumeWarning = .low
+        return false
+    }
+
+    /// "Ok": closes the warning at whatever level the slider was left (iOS can't set the volume). Doesn't play: the
+    /// learner taps play again, and while the volume is still low that tap asks again.
+    public func confirmLowVolume() { volumeWarning = nil }
+
+    /// "Ignore": asks for how long.
+    public func ignoreLowVolume() { volumeWarning = .ignoreHowLong }
+
+    /// "Ignore" in the second dialog: the next play tap goes through, then the warning is back.
+    public func ignoreLowVolumeOnce() {
+        volumeIgnoredOnce = true
+        volumeWarning = nil
+    }
+
+    /// "Ignore for rest of this lesson".
+    public func ignoreLowVolumeForLesson() {
+        volumeIgnoredForLesson = true
+        volumeWarning = nil
+    }
+
+    /// Closed without a choice (tapped outside): nothing changes.
+    public func dismissVolumeWarning() { volumeWarning = nil }
+
+    private func playListen(slow: Bool) {
+        guard review == nil, phase == .active, let current = engine.state.current, current.listening, let player = deps.recordings else { return }
+        let choice = deps.audio.choice(speaker: current.exercise.speaker)
+        let paths = Recordings.recordingCandidates(current.exercise.promptAudio, choice: choice).filter {
+            RecordingKeys.storeKey(courseCode: setup.courseCode, version: setup.courseVersion, path: $0) != nil
+        }
+        let keys = paths.compactMap {
+            RecordingKeys.storeKey(courseCode: setup.courseCode, version: setup.courseVersion, path: $0)
+        }
+        var plays = ListeningPlays(finished: current.plays, playing: listenPlaying)
+        if keys.isEmpty || !plays.begin() { return }
+        listenPlaying = true
+        listenFailed = false
+        let key = current.key
+        let take = paths.first
+        let done: (PlayEnd) -> Void = { [weak self] end in self?.listenEnded(end, key: key, take: take) }
+        let slowRate = Recordings.slowRate
+        // The slow button plays the playing voice's dedicated slow take at normal speed when it has one; if that file
+        // won't load (or there is none) it slows the normal take down, as before.
+        if slow, let dedicated = Recordings.pickSlowRecording(
+            current.exercise.promptAudio, slowAudio: current.exercise.promptSlowAudio, choice: choice),
+           let slowKey = RecordingKeys.storeKey(courseCode: setup.courseCode, version: setup.courseVersion, path: dedicated) {
+            player.play(keys: [slowKey], rate: 1) { end in
+                if end == .failed { player.play(keys: keys, rate: slowRate, onEnd: done) } else { done(end) }
+            }
+            return
+        }
+        player.play(keys: keys, rate: slow ? slowRate : 1, onEnd: done)
+    }
+
+    private func listenEnded(_ end: PlayEnd, key: String, take: String?) {
+        listenPlaying = false
+        // A take that was heard, even cut off, is one the learner may report. The player takes the first candidate it holds.
+        if end != .failed, let take = take, !(playedPromptTakes[key] ?? []).contains(take) {
+            playedPromptTakes[key, default: []].append(take)
+        }
+        listenFailed = end == .failed
+        var plays = ListeningPlays(finished: engine.state.current?.plays ?? 0, playing: true)
+        let before = plays.finished
+        plays.end(end)
+        if plays.finished > before {
+            engine.recordPlay(key: key)
+            // The count survives the app being killed mid-exercise.
+            if setup.checkpoint == nil { activeDraft.save(engine.state) }
+        }
+    }
+
+    /// Ends a running recording (leaving the lesson); the take is not charged.
+    public func stopListening() { deps.recordings?.stop() }
+
+    /// Plays the prompt's recording (web usePhraseAudio, Android LessonViewModel.play): in the learner's voice (a story
+    /// line's speaker's first), else the next of the course's voices that recorded it. Slowed, the voice's dedicated slow
+    /// take plays at normal speed when it has one. A prompt no voice recorded plays nothing: there is no text-to-speech.
     public func playPrompt(slow: Bool) {
-        guard let current = instance else { return }
-        speak(current.exercise.prompt, slow: slow)
+        guard let current = instance, let player = deps.recordings else { return }
+        let exercise = current.exercise
+        let choice = deps.audio.choice(speaker: exercise.speaker)
+        let keys = storeKeys(Recordings.recordingCandidates(exercise.promptAudio, choice: choice))
+        guard !keys.isEmpty else { return }
+        let slowRate = Recordings.slowRate
+        if slow, let dedicated = Recordings.pickSlowRecording(exercise.promptAudio, slowAudio: exercise.promptSlowAudio, choice: choice),
+           let slowKey = RecordingKeys.storeKey(courseCode: setup.courseCode, version: setup.courseVersion, path: dedicated) {
+            player.play(keys: [slowKey], rate: 1) { end in
+                if end == .failed { player.play(keys: keys, rate: slowRate) { _ in } }
+            }
+            return
+        }
+        player.play(keys: keys, rate: slow ? slowRate : 1) { _ in }
     }
 
+    /// Plays the answer the review shows (web useAnswerAudio): after a wrong answer the closest one the Closest reveal leads
+    /// with (issue #167), else the accepted answer shown for the submission, from its own recording. Nothing for an answer
+    /// that isn't in the course's language or that no voice recorded.
     public func playAnswer() {
-        guard let shown = review else { return }
-        let lines = revealedAnswerLines(shown.instance.exercise, submittedText: shown.submittedText)
-        guard let line = lines.first else { return }
-        speak(line, slow: false)
+        guard let shown = review, let player = deps.recordings else { return }
+        let keys = answerKeys(shown)
+        if !keys.isEmpty { player.play(keys: keys, rate: 1) { _ in } }
     }
 
+    /// Plays a revealed Textbook or Informal answer's own recording (issue #167), when it has one; a reveal without a
+    /// take stays silent, and Closest plays nothing here. Free: it touches no plays, XP or attempt state.
+    public func playReveal(_ reveal: AnswerReveal) {
+        guard playsOnReveal(reveal.kind), let shown = review, let player = deps.recordings else { return }
+        let exercise = shown.instance.exercise
+        let audio = revealRecording(exercise, variantIndex: reveal.variantIndex)
+        let keys = storeKeys(Recordings.recordingCandidates(audio, choice: deps.audio.choice(speaker: exercise.speaker)))
+        if !keys.isEmpty { player.play(keys: keys, rate: 1) { _ in } }
+    }
+
+    /// Plays a picked word-bank tile (web speakWordBankTiles): the word's own recording, found by spelling with the
+    /// exercise's tags first, in the next voice that recorded it when the learner's didn't. Nothing when none did.
     public func speakTile(_ tile: String) {
-        if prefs.speakWordBankTiles && Languages.isNativeText(setup.courseCode, tile) { speak(tile, slow: false) }
+        guard prefs.speakWordBankTiles, Languages.isNativeText(setup.courseCode, tile),
+              let current = instance, let player = deps.recordings else { return }
+        let paths = Recordings.wordRecordings(
+            text: tile, exerciseTags: current.exercise.tags, lexemeIndex: deps.audio.lexemes, choice: deps.audio.choice(speaker: nil))
+        let keys = storeKeys(paths)
+        if !keys.isEmpty { player.play(keys: keys, rate: 1) { _ in } }
     }
 
-    private func speak(_ text: String, slow: Bool) {
-        guard let speech = deps.speech, let tag = LessonScreenLogic.speechTag(courseCode: setup.courseCode, text: text) else { return }
-        _ = speech.speak(text, languageTag: tag, rate: slow ? SpeechService.slowRate : 1)
+    /// The store keys of the review's answer recording, best first; empty when there is nothing to play.
+    private func answerKeys(_ shown: FeedbackReview) -> [String] {
+        let exercise = shown.instance.exercise
+        let variant = shown.feedback.verdict == .incorrect
+            ? closestAnswerVariant(exercise, feedback: shown.feedback, submittedText: shown.submittedText)
+            : shownAnswerVariant(exercise, submittedText: shown.submittedText)
+        guard Languages.isNativeText(setup.courseCode, variant.text) else { return [] }
+        let audio = variantAudio(exercise, index: variant.index)
+        return storeKeys(Recordings.recordingCandidates(audio, choice: deps.audio.choice(speaker: exercise.speaker)))
     }
 
-    public func installVoice() { deps.onInstallVoice() }
+    /// Version-root-relative recording paths as content-store keys, dropping any that can't be one.
+    private func storeKeys(_ paths: [String]) -> [String] {
+        return paths.compactMap { RecordingKeys.storeKey(courseCode: setup.courseCode, version: setup.courseVersion, path: $0) }
+    }
 }

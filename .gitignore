@@ -8,3 +8,6 @@ xcuserdata/
 .swiftpm/
 *.xcresult
 __Snapshots__/
+.bsp/
+/xtool/
+.sourcekit-lsp/

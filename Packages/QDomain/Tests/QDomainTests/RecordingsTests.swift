@@ -102,6 +102,22 @@ final class RecordingsTests: XCTestCase {
         }
     }
 
+    // recordingCandidates
+
+    func testCandidatesPlaySelectedThenShuffledThenCourseVoicesInOrder() {
+        let all: AudioMap = ["hooman": ["h0.mp3"], "ali": ["a0.mp3"], "setareh": ["s0.mp3"], "maryam": ["m0.mp3"]]
+        let choice = VoiceChoice(preferredVoice: "ali", defaultVoice: "setareh", fallbackVoices: ["hooman", "setareh", "maryam", "hooman", "ali"])
+        XCTAssertEqual(Recordings.recordingCandidates(all, choice: choice), ["a0.mp3", "h0.mp3", "s0.mp3", "m0.mp3"])
+        XCTAssertEqual(Recordings.recordingCandidates(["maryam": ["m0.mp3"], "hooman": ["h0.mp3"]], choice: choice), ["h0.mp3", "m0.mp3"])
+        XCTAssertEqual(Recordings.pickRecording(["maryam": ["m0.mp3"], "ali": []], choice: choice), "m0.mp3")
+    }
+
+    func testCandidatesEndWithAVoiceTheCourseDoesNotList() {
+        let choice = VoiceChoice(preferredVoice: "ali", defaultVoice: "setareh", fallbackVoices: ["setareh"])
+        XCTAssertEqual(Recordings.recordingCandidates(["zahra": ["z0.mp3"]], choice: choice), ["z0.mp3"])
+        XCTAssertEqual(Recordings.recordingCandidates(["setareh": []], choice: choice), [])
+    }
+
     // wordRecording
 
     private func entry(_ audio: AudioMap?, forms: [String]? = nil) -> LexemeIndexEntry {
@@ -134,8 +150,42 @@ final class RecordingsTests: XCTestCase {
         XCTAssertEqual(Recordings.wordRecording(text: "\u{200C}ام", exerciseTags: [], lexemeIndex: index, choice: noPreference), "am.mp3")
     }
 
+    func testWordRecordingsPlayAWordTheChosenVoiceDidNotRecordInAVoiceThatDid() {
+        let words = ["کتاب<n>": entry(["maryam": ["book-m.mp3"], "setareh": ["book-s.mp3"]])]
+        let choice = VoiceChoice(preferredVoice: "hooman", defaultVoice: "setareh", fallbackVoices: ["setareh", "maryam"])
+        XCTAssertEqual(Recordings.wordRecordings(text: "کتاب", exerciseTags: [], lexemeIndex: words, choice: choice), ["book-s.mp3", "book-m.mp3"])
+        let maryamFirst = VoiceChoice(preferredVoice: "hooman", defaultVoice: "setareh", fallbackVoices: ["maryam", "setareh"])
+        XCTAssertEqual(Recordings.wordRecordings(text: "کتاب", exerciseTags: [], lexemeIndex: words, choice: maryamFirst), ["book-m.mp3", "book-s.mp3"])
+    }
+
+    func testWordRecordingsListTheTaggedSenseFirst() {
+        XCTAssertEqual(
+            Recordings.wordRecordings(text: "شیر", exerciseTags: ["شیر<n><lion>"], lexemeIndex: index, choice: noPreference),
+            ["lion.mp3", "milk.mp3"])
+    }
+
     func testWordRecordingNilForUnrecordedOrWordWithEndings() {
         XCTAssertNil(Recordings.wordRecording(text: "نان", exerciseTags: [], lexemeIndex: index, choice: noPreference))
         XCTAssertNil(Recordings.wordRecording(text: "کتابم", exerciseTags: [], lexemeIndex: index, choice: noPreference))
+    }
+
+    // pickSlowRecording
+
+    func testSlowTakeOfThePlayingVoiceIsChosen() {
+        let slow: SlowAudioMap = ["setareh": "s-slow.mp3", "hooman": "h-slow.mp3"]
+        XCTAssertEqual(Recordings.pickSlowRecording(audio, slowAudio: slow, choice: noPreference), "s-slow.mp3")
+        let hooman = VoiceChoice(preferredVoice: "hooman", defaultVoice: "setareh")
+        XCTAssertEqual(Recordings.pickSlowRecording(audio, slowAudio: slow, choice: hooman), "h-slow.mp3")
+    }
+
+    func testSlowTakeIsNeverBorrowedFromAnotherVoice() {
+        XCTAssertNil(Recordings.pickSlowRecording(audio, slowAudio: ["hooman": "h-slow.mp3"], choice: noPreference))
+    }
+
+    func testNoSlowTakeWhenFieldIsNilEmptyOrBlank() {
+        XCTAssertNil(Recordings.pickSlowRecording(audio, slowAudio: nil, choice: noPreference))
+        XCTAssertNil(Recordings.pickSlowRecording(audio, slowAudio: [:], choice: noPreference))
+        XCTAssertNil(Recordings.pickSlowRecording(audio, slowAudio: ["setareh": ""], choice: noPreference))
+        XCTAssertNil(Recordings.pickSlowRecording(nil, slowAudio: ["setareh": "s-slow.mp3"], choice: noPreference))
     }
 }

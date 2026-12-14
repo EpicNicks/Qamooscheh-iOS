@@ -16,7 +16,7 @@ public let retryDepth = 3
 /// ...at most this many attempts in all.
 public let maxAttempts = 2
 
-/// One showing of one exercise. `attempt` counts previous tries, so 0 the first time.
+/// One showing of one exercise. `attempt` counts previous tries, so 0 the first time. `plays` counts the finished plays of a listening exercise's recording in this showing; it lives here so a saved draft keeps it across the app being killed.
 public struct ExerciseInstance: Codable, Equatable, Sendable {
     public var key: String
     public var unitKey: String?
@@ -25,8 +25,16 @@ public struct ExerciseInstance: Codable, Equatable, Sendable {
     public var exercise: ExerciseArtifact
     public var renderType: ExerciseType
     public var attempt: Int
+    public var plays: Int
+    /// The listening ready screen's button was pressed (features.yaml listening-ready-screen, Android#171). Saved with
+    /// the draft, so a lesson restored mid-question doesn't ask for it again; a retry clears it.
+    public var listenStarted: Bool
+    /// The word this exercise practises in saved-words practice (for a saved verb, the form it uses), highlighted where it's written.
+    public var focusTag: String?
+    /// Its lesson's new words (`SkillArtifact.newLexemes`): highlighted, and free to reveal even with hints off.
+    public var newLexemes: [String]
 
-    public init(key: String, unitKey: String?, skillKey: String, ordinal: Int, exercise: ExerciseArtifact, renderType: ExerciseType, attempt: Int = 0) {
+    public init(key: String, unitKey: String?, skillKey: String, ordinal: Int, exercise: ExerciseArtifact, renderType: ExerciseType, attempt: Int = 0, plays: Int = 0, listenStarted: Bool = false, focusTag: String? = nil, newLexemes: [String] = []) {
         self.key = key
         self.unitKey = unitKey
         self.skillKey = skillKey
@@ -34,7 +42,32 @@ public struct ExerciseInstance: Codable, Equatable, Sendable {
         self.exercise = exercise
         self.renderType = renderType
         self.attempt = attempt
+        self.plays = plays
+        self.listenStarted = listenStarted
+        self.focusTag = focusTag
+        self.newLexemes = newLexemes
     }
+
+    /// Drafts saved before listening exercises existed have no `plays`, nor before new words had `newLexemes`.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.key = try c.decode(String.self, forKey: .key)
+        self.unitKey = try c.decodeIfPresent(String.self, forKey: .unitKey)
+        self.skillKey = try c.decode(String.self, forKey: .skillKey)
+        self.ordinal = try c.decode(Int.self, forKey: .ordinal)
+        self.exercise = try c.decode(ExerciseArtifact.self, forKey: .exercise)
+        self.renderType = try c.decode(ExerciseType.self, forKey: .renderType)
+        self.attempt = try c.decode(Int.self, forKey: .attempt)
+        self.plays = try c.decodeIfPresent(Int.self, forKey: .plays) ?? 0
+        self.listenStarted = try c.decodeIfPresent(Bool.self, forKey: .listenStarted) ?? false
+        self.focusTag = try c.decodeIfPresent(String.self, forKey: .focusTag)
+        self.newLexemes = try c.decodeIfPresent([String].self, forKey: .newLexemes) ?? []
+    }
+
+    public var listening: Bool { return renderType == .listenType }
+    public var playsLeft: Int { return Listening.playsLeft(plays) }
+    /// A listening exercise still on its ready screen: not pressed, nothing played.
+    public var awaitingFirstPlay: Bool { return listening && !listenStarted && plays == 0 }
 }
 
 public struct RecordedItem: Codable, Equatable, Sendable {
@@ -56,6 +89,8 @@ public struct AnswerOutcome: Equatable, Sendable {
     public var attempt: Int
     public var requeued: Bool
     public var xpGained: Int
+    /// A listening answer that extra plays, not a retry, priced down: the line "You played it more than once" explains it.
+    public var extraPlays: Bool = false
 }
 
 /// The fallback XP for an answer, used only when the grader gave none (an older bundled build). Mirrors the backend AnswerXp, which the grader's `xp` is authoritative over; xp-vectors.json pins the two together. `attempt` is 1-based; `retypeNumber` is 1 for the first correct retype of an exercise.
@@ -80,7 +115,11 @@ public struct LessonState: Codable, Equatable, Sendable {
     public var firstTryCorrect: Int
     /// Correct = 1, accepted with correction = 0.5, per first attempt (the server's ExerciseScore).
     public var firstTryPoints: Double
-    /// First attempts the device couldn't check: only the server can say whether they passed.
+    /// Credit earned on retries (Backend#86): a wrong first try that is later answered right is worth the verdict weight halved per attempt before it. A retry only follows a wrong answer, so each exercise adds at most once. nil in states saved before retry credit.
+    public var retryPoints: Double?
+    /// Every checked attempt, for the pure `lessonScore`. nil in states saved before this field existed (the totals above are used then).
+    public var scoredAttempts: [LessonAttempt]?
+    /// Answers (first tries or retries) the device couldn't check: only the server can say whether they passed.
     public var uncheckedFirstTries: Int
     public var xp: Int
     /// Local practice: nothing is submitted, so nothing counts toward progress.
@@ -97,6 +136,7 @@ public struct LessonState: Codable, Equatable, Sendable {
         self.firstTryCorrect = firstTryCorrect
         self.firstTryPoints = firstTryPoints
         self.uncheckedFirstTries = uncheckedFirstTries
+        self.scoredAttempts = []
         self.xp = xp
         self.practice = practice
     }
@@ -104,7 +144,27 @@ public struct LessonState: Codable, Equatable, Sendable {
     public var current: ExerciseInstance? { queue.first }
     public var finished: Bool { queue.isEmpty }
     public var completedCount: Int { totalCount - queue.count }
-    public var score: Double { totalCount == 0 ? 0 : firstTryPoints / Double(totalCount) }
+    /// The server's lesson score: first-try points plus retry credit, over the exercises in the lesson.
+    public var score: Double {
+        if let attempts = scoredAttempts { return lessonScore(attempts) }
+        return totalCount == 0 ? 0 : (firstTryPoints + (retryPoints ?? 0)) / Double(totalCount)
+    }
+
+    /// One more finished play of the current listening exercise, if it is `key` and has plays left; otherwise the same state.
+    public func withPlay(key: String) -> LessonState {
+        guard let current = current, current.key == key, current.listening, current.playsLeft > 0 else { return self }
+        var next = self
+        next.queue[0].plays = current.plays + 1
+        return next
+    }
+
+    /// The current listening exercise, if it is `key`, with its ready button pressed; otherwise the same state.
+    public func withListenStarted(key: String) -> LessonState {
+        guard let current = current, current.key == key, current.listening else { return self }
+        var next = self
+        next.queue[0].listenStarted = true
+        return next
+    }
 
     /// Records an answer to the current exercise. A wrong answer is recorded too (the server's FSRS needs it) and, unless it was the last attempt, comes back `retryDepth` exercises later. An unchecked (pending) answer moves on without a retry: the server decides. Returns nil when the queue is empty.
     public func answer(_ feedback: AnswerFeedback, submittedText: String, usedHint: Bool = false, latencyMs: Int? = nil) -> AnswerOutcome? {
@@ -114,11 +174,13 @@ public struct LessonState: Codable, Equatable, Sendable {
         let pending = feedback.verdict == .pending
         let wrong = feedback.verdict == .incorrect
 
+        // A listening answer is priced as if the plays used were the attempt; answering unheard counts as one play.
+        let playsUsed: Int? = current.listening ? Listening.playsUsed(current.plays) : nil
         let recorded = current.exercise.tags.map { tag in
             RecordedItem(
                 unitKey: current.unitKey,
                 skillKey: current.skillKey,
-                item: SubmittedItem(exerciseOrdinal: current.ordinal, lexemeTag: tag, exerciseType: current.renderType, scriptMode: current.exercise.scriptMode, submittedText: submittedText, usedHint: usedHint, latencyMs: latencyMs, attempt: attempt)
+                item: SubmittedItem(exerciseOrdinal: current.ordinal, lexemeTag: tag, exerciseType: current.renderType, scriptMode: current.exercise.scriptMode, submittedText: submittedText, usedHint: usedHint, latencyMs: latencyMs, attempt: attempt, playsUsed: playsUsed)
             )
         }
         var rest = Array(queue.dropFirst())
@@ -126,19 +188,28 @@ public struct LessonState: Codable, Equatable, Sendable {
         if requeued {
             var again = current
             again.attempt = attempt
+            // A retry is a fresh listen: three plays again, priced from its own attempt.
+            again.plays = 0
+            again.listenStarted = false
             rest.insert(again, at: min(retryDepth, rest.count))
         }
-        // The grader's own XP when it priced the answer; the local table only for an older grader.
-        let xpGained = pending ? 0 : (feedback.gradedXp ? feedback.xp : xpForAnswer(feedback.verdict, attempt: attempt, usedHint: usedHint))
+        let priced = current.listening ? Listening.pricedAttempt(attempt: attempt, plays: current.plays) : attempt
+        // The grader's own XP when it priced the answer, unless extra listening plays raised the price above the attempt it was
+        // given (the grader doesn't know the plays); then, and for an older grader, the local table at the priced attempt.
+        let useGraderXp = feedback.gradedXp && priced == attempt
+        let xpGained = pending ? 0 : (useGraderXp ? feedback.xp : xpForAnswer(feedback.verdict, attempt: priced, usedHint: usedHint))
+        let extraPlays = current.listening && !pending && !wrong && Listening.playedMoreThanOnce(attempt: attempt, plays: current.plays)
 
         var next = self
         next.queue = rest
         next.items = items + recorded
         if firstTry && !pending && !wrong { next.firstTryCorrect += 1 }
         if firstTry && !pending { next.firstTryPoints += verdictWeight(feedback.verdict) }
-        if firstTry && pending { next.uncheckedFirstTries += 1 }
+        if pending { next.uncheckedFirstTries += 1 }
+        if !pending, let attempts = scoredAttempts { next.scoredAttempts = attempts + [LessonAttempt(exerciseKey: current.key, attempt: attempt, verdict: feedback.verdict)] }
+        if !firstTry && !pending && !wrong { next.retryPoints = (retryPoints ?? 0) + lessonAttemptCredit(feedback.verdict, attempt: attempt) }
         next.xp = xp + xpGained
-        return AnswerOutcome(state: next, feedback: feedback, attempt: attempt, requeued: requeued, xpGained: xpGained)
+        return AnswerOutcome(state: next, feedback: feedback, attempt: attempt, requeued: requeued, xpGained: xpGained, extraPlays: extraPlays)
     }
 
     /// The same lesson again from the top: a retake, or practice mode (no credit).
@@ -185,7 +256,7 @@ public struct LessonState: Codable, Equatable, Sendable {
         return sessions
     }
 
-    /// Whether this lesson completes its skill, by the server's rule: every exercise of the skill answered and a first-try score of at least 75%. nil when answers went unchecked (only the server can say) or in practice.
+    /// Whether this lesson completes its skill, by the server's rule: every exercise of the skill answered and a score (retries credited, halved per attempt) of at least 75%. nil when answers went unchecked (only the server can say) or in practice.
     public func localLessonCompleted(exerciseCountBySkill: [String: Int]) -> Bool? {
         if practice || uncheckedFirstTries > 0 { return nil }
         // Counts are keyed "unit/skill" when the loader knows the unit (saved practice spans units), else by skill key.
@@ -220,7 +291,8 @@ public func buildInstances(skills: [(ref: SkillRef, skill: SkillArtifact)], card
                 skillKey: entry.ref.skillKey,
                 ordinal: ordinal,
                 exercise: exercise,
-                renderType: resolveExerciseType(exercise, cardState: card)
+                renderType: resolveExerciseType(exercise, cardState: card),
+                newLexemes: entry.skill.newLexemes
             ))
         }
     }
@@ -272,6 +344,16 @@ public struct LessonEngine {
         guard let outcome = state.answer(feedback, submittedText: text, usedHint: usedHint, latencyMs: latencyMs) else { return nil }
         state = outcome.state
         return outcome
+    }
+
+    /// One more finished play of the current listening exercise, if `key` is still the one on screen.
+    public mutating func recordPlay(key: String) {
+        state = state.withPlay(key: key)
+    }
+
+    /// Presses the current listening exercise's ready button, if `key` is still the one on screen.
+    public mutating func startListening(key: String) {
+        state = state.withListenStarted(key: key)
     }
 
     /// A story or saved-words round is read once through: a missed exercise is not asked again.

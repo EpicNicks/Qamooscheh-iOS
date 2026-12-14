@@ -28,6 +28,16 @@ public enum ExerciseType: String, Codable, Equatable, Hashable, Sendable, CaseIt
     case typeIn = "type_in"
     case match = "match"
     case speak = "speak"
+    /// Type what you hear (Backend#44): the prompt's recording with its text hidden, up to three plays, graded as type_in.
+    case listenType = "listen_type"
+    /// A type this build doesn't know (one added after the release). Any unrecognised name decodes to it, so a newer skill
+    /// still loads; it is never shown or submitted, and a lesson holding one is declined (see `isPlayable` in QDomain).
+    case unknown = "unknown"
+
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = ExerciseType(rawValue: raw) ?? .unknown
+    }
 }
 
 /// Qamooscheh.Domain.ExerciseScriptMode.
@@ -70,4 +80,14 @@ public enum SkillCategory: String, Codable, Equatable, Hashable, Sendable, CaseI
     case story = "story"
     case conversation = "conversation"
     case song = "song"
+    /// A side lesson of listen_type exercises only (2026-10-28). Never moves the cursor; played in the lesson player.
+    case listening = "listening"
+    /// A category this build doesn't know (one added after the release). Any unrecognised name decodes to it, so a newer
+    /// course still loads; the skill is declined (kept off the path, never opened), never shown as a story or standard lesson.
+    case unknown = "unknown"
+
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = SkillCategory(rawValue: raw) ?? .unknown
+    }
 }

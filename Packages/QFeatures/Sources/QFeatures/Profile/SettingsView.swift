@@ -179,7 +179,7 @@ private struct AccountSection: View {
             .buttonStyle(.bordered)
             .foregroundColor(Color(argb: p.danger))
             .disabled(model.signingOut)
-            .confirmationDialog("Sign out of Qamooscheh?", isPresented: $confirming, titleVisibility: .visible) {
+            .confirmationDialog("Sign out of ParsLing?", isPresented: $confirming, titleVisibility: .visible) {
                 Button("Sign out", role: .destructive) { Task { await model.signOut() } }
                 Button("Cancel", role: .cancel) {}
             }
@@ -618,8 +618,8 @@ public struct SettingsShowcase: View {
             scriptMode: .both, register: .spoken, autoplayAudio: true, keyboardMode: .contextual,
             desiredRetention: 0.92, dailyGoalXp: 750, preferredVoice: nil)
         let voices = [
-            SettingsVoice(id: "v1", label: "Voice one", sampleText: "Salam", sampleLanguage: "fa-IR"),
-            SettingsVoice(id: "v2", label: "Voice two", sampleText: "Salam", sampleLanguage: "fa-IR"),
+            SettingsVoice(id: "v1", label: "Voice one", sampleText: "Salam", sampleKey: "course/fa/v1/audio/v1.mp3"),
+            SettingsVoice(id: "v2", label: "Voice two", sampleText: "Salam", sampleKey: "course/fa/v1/audio/v2.mp3"),
         ]
         _model = StateObject(wrappedValue: SettingsModel.preview(
             form: form, local: local, reminders: reminders, streak: streak, courseCode: course, voices: voices,

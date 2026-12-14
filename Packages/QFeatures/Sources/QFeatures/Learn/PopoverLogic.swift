@@ -25,8 +25,8 @@ public struct LessonPopoverActions: Equatable, Sendable {
     }
 }
 
-public func lessonPopoverActions(_ skill: PathSkill, nextSkipTarget: PositionKey?, themeIndex: ThemeIndexArtifact?, stowableLessonKeys: Set<String> = []) -> LessonPopoverActions {
-    let base = skillActions(skill, nextSkipTarget: nextSkipTarget, stowableLessonKeys: stowableLessonKeys)
+public func lessonPopoverActions(_ skill: PathSkill, nextSkipTarget: PositionKey?, themeIndex: ThemeIndexArtifact?, stowableLessonKeys: Set<String> = [], siblings: [PathSkill] = []) -> LessonPopoverActions {
+    let base = skillActions(skill, nextSkipTarget: nextSkipTarget, stowableLessonKeys: stowableLessonKeys, siblings: siblings)
     let tagged = !themesForLesson(themeIndex, lessonKey: skill.skillKey).isEmpty
     return LessonPopoverActions(
         primaryLabel: base.primaryLabel,

@@ -15,6 +15,11 @@ public enum AppRoute: Hashable, Sendable {
     case help
     case about
     case shareStreak
+    /// A story skill, read on the Learn tab (its cloze lessons stay behind the reader's button).
+    /// `origin` is where its cloze lessons return to (the Library's story page, or the Journey).
+    case storyReader(unitKey: String, skillKey: String, practice: Bool = false, origin: LessonOrigin = .path)
+    /// The Library's story page or listening page: that category's lessons by unit.
+    case sideLibrary(SideLibraryKind)
 
     public var title: String {
         switch self {
@@ -29,6 +34,8 @@ public enum AppRoute: Hashable, Sendable {
         case .help: return "Help & FAQ"
         case .about: return "About"
         case .shareStreak: return "Share your streak"
+        case .storyReader: return "Story"
+        case .sideLibrary(let kind): return kind.title
         }
     }
 

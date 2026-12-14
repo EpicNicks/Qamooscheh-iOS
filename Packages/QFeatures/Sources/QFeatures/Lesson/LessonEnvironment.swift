@@ -30,8 +30,17 @@ public struct LessonRoute: Identifiable, Equatable, Sendable {
     public var remixContents: RemixContents?
     /// Fill in the blank without typo tolerance; only read when the remix holds cloze cards.
     public var hardcore: Bool
+    /// Where the lesson was launched from: names the "Back to ..." buttons. Defaults to the Journey.
+    public var origin: LessonOrigin
+    /// A remix that opens with the learner's rough spots (the server's words they keep missing); alone, or ahead of the picked topics.
+    public var includeRoughSpots: Bool
+    /// A stowed lesson tried again: planned by name (GET /v1/sessions/for-lesson, Android's DeepDiveRoute), not from the cursor.
+    public var stowedRetry: Bool
+    /// A practice route to a fork alternate passed over when its sibling moved the cursor on (Android PracticeRoute
+    /// `first`): a first attempt, played whole and submitted unless this device has it completed since.
+    public var firstAttempt: Bool
 
-    public init(id: UUID = UUID(), unitKey: String? = nil, skillKey: String, practice: Bool = false, checkpointSummary: String? = nil, checkpoint: Bool = false, remixThemeIds: [String]? = nil, exerciseRefs: [StarredPracticeExercise]? = nil, exerciseCourseVersion: Int? = nil, deepDiveLessonKey: String? = nil, remixContents: RemixContents? = nil, hardcore: Bool = false) {
+    public init(id: UUID = UUID(), unitKey: String? = nil, skillKey: String, practice: Bool = false, checkpointSummary: String? = nil, checkpoint: Bool = false, remixThemeIds: [String]? = nil, exerciseRefs: [StarredPracticeExercise]? = nil, exerciseCourseVersion: Int? = nil, deepDiveLessonKey: String? = nil, remixContents: RemixContents? = nil, hardcore: Bool = false, includeRoughSpots: Bool = false, origin: LessonOrigin = .path, stowedRetry: Bool = false, firstAttempt: Bool = false) {
         self.id = id
         self.unitKey = unitKey
         self.skillKey = skillKey
@@ -44,9 +53,20 @@ public struct LessonRoute: Identifiable, Equatable, Sendable {
         self.deepDiveLessonKey = deepDiveLessonKey
         self.remixContents = remixContents
         self.hardcore = hardcore
+        self.includeRoughSpots = includeRoughSpots
+        self.origin = origin
+        self.stowedRetry = stowedRetry
+        self.firstAttempt = firstAttempt
     }
 
-    /// Whether this route is a remix of topics, picked or found from a lesson (a Deep Dive).
+    /// This route launched from `origin`.
+    public func from(_ origin: LessonOrigin) -> LessonRoute {
+        var tagged = self
+        tagged.origin = origin
+        return tagged
+    }
+
+    /// Whether this route is a remix of topics, picked or found from a lesson (a Deep Dive), or of rough spots.
     public var isRemix: Bool { return remixThemeIds != nil || deepDiveLessonKey != nil }
 
     /// A remix whose contents the learner hasn't chosen yet: the cover shows the contents picker first.
@@ -68,8 +88,13 @@ public struct LessonRoute: Identifiable, Equatable, Sendable {
     }
 
     /// The route the Library's remix picker leads to.
-    public static func forRemix(themeIds: [String], contents: RemixContents? = nil, hardcore: Bool = false) -> LessonRoute {
-        return LessonRoute(skillKey: "remix", remixThemeIds: themeIds, remixContents: contents, hardcore: hardcore)
+    public static func forRemix(themeIds: [String], includeRoughSpots: Bool = false, contents: RemixContents? = nil, hardcore: Bool = false) -> LessonRoute {
+        return LessonRoute(skillKey: includeRoughSpots ? "remix-rough-spots" : "remix", remixThemeIds: themeIds, remixContents: contents, hardcore: hardcore, includeRoughSpots: includeRoughSpots)
+    }
+
+    /// A remix of the rough spots alone: no topics.
+    public static func forRoughSpots(contents: RemixContents? = nil, hardcore: Bool = false) -> LessonRoute {
+        return forRemix(themeIds: [], includeRoughSpots: true, contents: contents, hardcore: hardcore)
     }
 
     /// The route a Deep Dive sheet's "Remix all topics" leads to: more like `lessonKey`, from the topics it touches.
@@ -106,10 +131,13 @@ public protocol LessonSetupLoading: Sendable {
     func remixCloze(for route: LessonRoute) async throws -> RemixClozePool?
     func serverPrefs() async -> LessonServerPrefs
     func saveScriptMode(_ mode: ScriptMode) async
+    /// Which recordings a lesson in `courseCode` plays: its lexemes and voice order. `.none` when unknown.
+    func lessonAudio(courseCode: String) async -> LessonAudio
 }
 
 public extension LessonSetupLoading {
     func remixCloze(for route: LessonRoute) async throws -> RemixClozePool? { return nil }
+    func lessonAudio(courseCode: String) async -> LessonAudio { return .none }
 }
 
 /// The exercises of a remix's lessons and the words its fill-in-the-blank cards are cut from, due words first (`remixClozeTags`).
@@ -125,7 +153,7 @@ public struct RemixClozePool: Equatable, Sendable {
     }
 }
 
-/// PLACEHOLDER until the path screen host reads course content from disk: every lesson fails to start, visibly, rather than playing fake content.
+/// A loader that opens nothing: every lesson fails to start, visibly. Tests only; the app uses `LiveLessonSetupLoader`.
 public struct UnwiredLessonSetupLoader: LessonSetupLoading {
     public struct NotWired: Error, Equatable {}
 
@@ -158,13 +186,16 @@ public struct LessonEnvironment {
     /// PLACEHOLDER until M1 decides the grader runtime (JavaScriptCore vs a hidden WKWebView over the shared grader build): nil grades nothing, so answers are "checked when you sync".
     public var grader: Grader?
     public var gradingOnDevice: Bool
-    public var speech: SpeechService?
+    /// Plays the lessons' recordings; nil leaves their play buttons doing nothing. There is no text-to-speech.
+    public var recordings: RecordingPlaying?
+    /// Reads the media volume for the low-volume warning; nil never warns.
+    public var mediaVolume: MediaVolumeReading?
     public var courseHints: [String: WordHint]
     public var onFeedback: (FeedbackEvent) -> Void
     /// Sounds and haptics for feedback events; nil plays none.
     public var effects: FeedbackEffects?
-    public var onInstallVoice: () -> Void
-    public var makeReportModel: ((FeedbackReview) -> ReportIssueModel)?
+    /// Sends a learner's exercise report; nil hides "Report".
+    public var sendReport: ((SubmitExerciseReportRequest) async throws -> Void)?
     /// Dismisses rejections a lesson's end screen has shown (user, submission ids).
     public var dismissRejections: @Sendable (String, [String]) async -> Void
     /// The background rejections for the banner; nil shows none.
@@ -181,12 +212,12 @@ public struct LessonEnvironment {
         loadExtras: @escaping @Sendable () async -> LessonResultsExtras = { LessonResultsExtras.none },
         grader: Grader? = PlaceholderGraderSource.grader,
         gradingOnDevice: Bool = PlaceholderGraderSource.gradingOnDevice,
-        speech: SpeechService? = nil,
+        recordings: RecordingPlaying? = nil,
+        mediaVolume: MediaVolumeReading? = nil,
         courseHints: [String: WordHint] = emptyHintMap,
         onFeedback: @escaping (FeedbackEvent) -> Void = { _ in },
         effects: FeedbackEffects? = nil,
-        onInstallVoice: @escaping () -> Void = {},
-        makeReportModel: ((FeedbackReview) -> ReportIssueModel)? = nil,
+        sendReport: ((SubmitExerciseReportRequest) async throws -> Void)? = nil,
         dismissRejections: @escaping @Sendable (String, [String]) async -> Void = { _, _ in },
         rejections: RejectionSource? = nil
     ) {
@@ -202,12 +233,12 @@ public struct LessonEnvironment {
         self.loadExtras = loadExtras
         self.grader = grader
         self.gradingOnDevice = gradingOnDevice
-        self.speech = speech
+        self.recordings = recordings
+        self.mediaVolume = mediaVolume
         self.courseHints = courseHints
         self.onFeedback = onFeedback
         self.effects = effects
-        self.onInstallVoice = onInstallVoice
-        self.makeReportModel = makeReportModel
+        self.sendReport = sendReport
     }
 
     /// The real submit pipeline: each finished session is written to the offline queue first, then every unsent session is flushed (Android order), and the server's cards are merged into the device's card store.
@@ -215,11 +246,9 @@ public struct LessonEnvironment {
         baseURL: URL,
         clientHeader: String,
         store: SessionStore,
-        loader: LessonSetupLoading = UnwiredLessonSetupLoader(),
-        speech: SpeechService? = nil,
+        loader: LessonSetupLoading,
         onFeedback: @escaping (FeedbackEvent) -> Void = { _ in },
         effects: FeedbackEffects? = .shared,
-        onInstallVoice: @escaping () -> Void = {},
         onCheckpointSubmitted: @escaping @Sendable (CheckpointSubmitResponse) async -> Void = { _ in }
     ) -> LessonEnvironment {
         let client = ApiClient(baseURL: baseURL, clientHeader: clientHeader, store: store)
@@ -231,15 +260,32 @@ public struct LessonEnvironment {
             _ = try? await cards.merge(userId: userId, cards: results.flatMap { $0.cards })
         })
         let submitter = LessonSubmitter(queue: queue, flusher: flusher)
+        let completedLessons = CompletedLessonsStore(store: FileContentStore(root: support.appendingPathComponent("content", isDirectory: true)))
         let checkpoints = CheckpointRepository(client: client)
+        let reports = ExerciseReportRepository(client: client)
+        let recordingFiles = FileContentStore(root: support.appendingPathComponent("content", isDirectory: true))
+        let recordingPlayer: RecordingPlaying? = StoreRecordingPlayer(read: { key in try? recordingFiles.read(key) })
         return LessonEnvironment(
             loader: loader,
             userId: { await store.load()?.userId },
             submit: { userId, session in
-                try await submitter.submit(userId: userId, session: session)
+                let result = try await submitter.submit(userId: userId, session: session)
+                switch result {
+                case .queued, .queuedPermanentFailure:
+                    // Offline: the lesson counts as completed on this device now (Android #132).
+                    if session.completed {
+                        try? await completedLessons.recordLocalCompletion(userId: userId, courseCode: session.courseCode, skillKey: session.skillKey)
+                    }
+                case .submitted, .rejected:
+                    break
+                }
+                return result
             },
             enqueue: { userId, session in
                 _ = try await queue.enqueue(userId: userId, session: session)
+                if session.completed {
+                    try? await completedLessons.recordLocalCompletion(userId: userId, courseCode: session.courseCode, skillKey: session.skillKey)
+                }
             },
             submitCheckpoint: { userId, request in
                 let response = try await checkpoints.submit(request)
@@ -249,13 +295,27 @@ public struct LessonEnvironment {
                 return response
             },
             draftDirectory: support.appendingPathComponent("lesson-drafts", isDirectory: true),
-            speech: speech,
+            recordings: recordingPlayer,
+            mediaVolume: SystemMediaVolumeSource.live,
             onFeedback: onFeedback,
             effects: effects,
-            onInstallVoice: onInstallVoice,
+            sendReport: { request in _ = try await reports.submit(request) },
             dismissRejections: { userId, ids in try? await queue.dismissRejected(userId: userId, submissionIds: ids) },
             rejections: QueueRejectionSource(queue: queue, userId: { await store.load()?.userId })
         )
+    }
+
+    /// The setup with the exercises this build can't play dealt with. A lesson, story or checkpoint is submitted with an answer for every exercise, so one holding such an exercise is declined (`LessonLoadError.unplayable`); a remix, saved-words practice or a practice replay (nothing submitted) just leaves it out (Android: only submitted modes decline).
+    static func screened(_ setup: LessonSetup, route: LessonRoute) throws -> LessonSetup {
+        let submitted = !route.isRemix && route.exerciseRefs == nil && !setup.practice
+        switch screenUnplayable(setup.instances, submitted: submitted, exercise: { $0.exercise }) {
+        case .decline:
+            throw LessonLoadError.unplayable
+        case .play(let playable):
+            var kept = setup
+            kept.instances = playable
+            return kept
+        }
     }
 
     /// A ready session for the route, or nil when there is nothing to play. Throws when the lesson can't be set up.
@@ -263,12 +323,15 @@ public struct LessonEnvironment {
         // The queue is per user: with nobody signed in the lesson must not start, because its answers would have nowhere to be saved.
         guard let id = await userId(), !id.isEmpty else { throw LessonEnvironmentError.signedOut }
         guard var setup = try await loader.setup(for: route) else { return nil }
+        // A passed-over fork alternate's first attempt is graded; the loader decides (it knows the completed lessons).
+        if route.practice && !route.firstAttempt { setup.practice = true }
+        setup = try Self.screened(setup, route: route)
         // A checkpoint with nothing left to test is still submitted, to move the learner on.
         if setup.instances.isEmpty && setup.checkpoint?.requiresTest != false { return nil }
-        if route.practice { setup.practice = true }
         if route.checkpointSummary != nil { setup.checkpointSummary = route.checkpointSummary }
         let prefs = prefsStore.current(userId: id)
         let server = await loader.serverPrefs()
+        let audio = await loader.lessonAudio(courseCode: setup.courseCode)
         let store = prefsStore
         let dismiss = dismissRejections
         let loader = self.loader
@@ -309,12 +372,13 @@ public struct LessonEnvironment {
             loadExtras: loadExtras,
             savePrefs: { next in _ = store.update(userId: id) { $0 = next } },
             saveScriptMode: { mode in Task { await loader.saveScriptMode(mode) } },
-            speech: speech,
             courseHints: courseHints,
             onFeedback: onFeedback,
             effects: effects,
-            onInstallVoice: onInstallVoice,
-            makeReportModel: makeReportModel,
+            sendReport: sendReport,
+            recordings: recordings,
+            mediaVolume: mediaVolume,
+            audio: audio,
             submitCheckpoint: checkpointSend,
             onRejectionShown: { ids in Task { await dismiss(id, ids) } },
             checkpointDraft: checkpointDraft
@@ -343,16 +407,21 @@ public extension EnvironmentValues {
 public extension View {
     /// Presents the lesson for `route` full screen; clearing the route (leave, or back to path) dismisses it.
     /// A remix asks what it should hold first, through the model `remixHost` makes for it.
-    func lessonCover(route: Binding<LessonRoute?>, environment: LessonEnvironment, remixHost: ((LessonRoute) -> RemixHostModel)? = nil) -> some View {
+    func lessonCover(route: Binding<LessonRoute?>, environment: LessonEnvironment, remixHost: ((LessonRoute) -> RemixHostModel)? = nil, connectivity: ConnectivityModel? = nil) -> some View {
         fullScreenCover(item: route) { current in
-            if current.needsContentsChoice, let make = remixHost {
-                RemixHostView(model: make(current), onExit: { route.wrappedValue = nil })
-            } else {
-                LessonHostView(
-                    load: { try await environment.makeSession(for: current) },
-                    onExit: { route.wrappedValue = nil }
-                )
+            Group {
+                if current.needsContentsChoice, let make = remixHost {
+                    RemixHostView(model: make(current), onExit: { route.wrappedValue = nil })
+                } else {
+                    LessonHostView(
+                        load: { try await environment.makeSession(for: current) },
+                        onExit: { route.wrappedValue = nil }
+                    )
+                }
             }
+            .environment(\.lessonBackLabel, current.origin.backLabel)
+            // A cover is its own hierarchy, so the shell's strip does not reach it.
+            .offlineStrip(connectivity)
         }
     }
 }

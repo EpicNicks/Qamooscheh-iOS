@@ -9,9 +9,11 @@ final class HelpAboutTests: XCTestCase {
     }
 
     func testBulletsPlacement() {
-        let tts = helpFaq.first { $0.id == "tts-voice" }!
-        XCTAssertEqual(tts.blocks.count, 4)
-        if case .bullets = tts.blocks[2] {} else { XCTFail("bullets after two paragraphs") }
+        let audio = helpFaq.first { $0.id == "audio" }!
+        XCTAssertEqual(audio.blocks.count, 2, "two paragraphs, no voice-install steps")
+        let middle = FaqEntry(id: "y", question: "q", paragraphs: ["a", "b", "c"], bullets: ["d"], bulletsAfter: 2)
+        XCTAssertEqual(middle.blocks.count, 4)
+        if case .bullets = middle.blocks[2] {} else { XCTFail("bullets after two paragraphs") }
         let saved = helpFaq.first { $0.id == "saved-words" }!
         if case .bullets = saved.blocks[1] {} else { XCTFail("bullets after one paragraph") }
         let hints = helpFaq.first { $0.id == "word-hints" }!

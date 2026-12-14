@@ -16,6 +16,70 @@ final class LessonFeedbackLogicTests: XCTestCase {
         XCTAssertEqual(feedbackKind(.pending), .pending)
     }
 
+    func testAnswerRevealButtonsAreNamedAndIconed() {
+        XCTAssertEqual(AnswerRevealKind.allCases.map(answerRevealTitle), ["Closest answer", "Textbook answer", "Informal answer"])
+        XCTAssertEqual(AnswerRevealKind.allCases.map(answerRevealSymbol), ["scope", "graduationcap", "bubble.left.and.bubble.right"])
+    }
+
+    func testAnswerRevealAccessibilityLabelsSayShowOrHide() {
+        XCTAssertEqual(answerRevealAccessibilityLabel(.closest, open: false), "Show the closest answer")
+        XCTAssertEqual(answerRevealAccessibilityLabel(.closest, open: true), "Hide the closest answer")
+        XCTAssertEqual(answerRevealAccessibilityLabel(.textbook, open: false), "Show the textbook answer")
+        XCTAssertEqual(answerRevealAccessibilityLabel(.informal, open: true), "Hide the informal answer")
+    }
+
+    func testOnlyTheRegisterRevealsPlayARecordingAsTheyOpen() {
+        XCTAssertFalse(playsOnReveal(.closest))
+        XCTAssertTrue(playsOnReveal(.textbook))
+        XCTAssertTrue(playsOnReveal(.informal))
+    }
+
+    func testClosestLinesLeadWithTheGradersClosestThenTheOtherAcceptedAnswers() {
+        let exercise = ExerciseArtifact(type: .typeIn, scriptMode: .native, prompt: "p", answer: ["salam", "salaam", "dorood"])
+        var wrong = AnswerFeedback(verdict: .incorrect, note: nil, xp: 0, separators: nil)
+        // No grader value: the device's pick, nearest the submission, leads.
+        XCTAssertEqual(closestAnswerLines(exercise, feedback: wrong, submittedText: "salaam").first, "salaam")
+        wrong.closest = AnswerVariant(index: 2, text: "dorood")
+        let lines = closestAnswerLines(exercise, feedback: wrong, submittedText: "salaam")
+        XCTAssertEqual(lines.first, "dorood")
+        XCTAssertEqual(Set(lines.dropFirst()), ["salam", "salaam"])
+        XCTAssertEqual(lines.count, 3, "the closest answer is not repeated in the fold")
+    }
+
+    func testClosestLinesForAWordBankAreTheOneClosestOrder() {
+        let bank = ExerciseArtifact(type: .wordBank, scriptMode: .native, prompt: "p", tiles: ["a", "b"], answer: ["a", "b"], alternativeAnswers: [["b", "a"]])
+        var wrong = AnswerFeedback(verdict: .incorrect, note: nil, xp: 0, separators: nil)
+        XCTAssertEqual(closestAnswerLines(bank, feedback: wrong, submittedText: "b a"), ["b a"])
+        wrong.closest = AnswerVariant(index: 0, text: "a b")
+        XCTAssertEqual(closestAnswerLines(bank, feedback: wrong, submittedText: "b a"), ["a b"])
+    }
+
+    func testARevealShowsAPlayButtonOnlyWhenItHasARecording() {
+        let exercise = ExerciseArtifact(type: .typeIn, scriptMode: .native, prompt: "p", answer: ["salam", "salaam", "dorood"],
+                                        answerAudio: ["v1": ["a0.mp3"]], answerVariantAudio: [["v1": ["a0.mp3"]], ["v1": []], nil])
+        let closest = AnswerReveal(kind: .closest, text: "salam", variantIndex: 0)
+        XCTAssertTrue(revealShowsPlay(closest, exercise: exercise, canPlayAnswer: true))
+        XCTAssertFalse(revealShowsPlay(closest, exercise: exercise, canPlayAnswer: false))
+        XCTAssertTrue(revealShowsPlay(AnswerReveal(kind: .textbook, text: "salam", variantIndex: 0), exercise: exercise, canPlayAnswer: false))
+        // An empty take list and a missing one are both no recording; never another variant's.
+        XCTAssertFalse(revealShowsPlay(AnswerReveal(kind: .informal, text: "salaam", variantIndex: 1), exercise: exercise, canPlayAnswer: true))
+        XCTAssertFalse(revealShowsPlay(AnswerReveal(kind: .informal, text: "dorood", variantIndex: 2), exercise: exercise, canPlayAnswer: true))
+        XCTAssertFalse(revealShowsPlay(AnswerReveal(kind: .textbook, text: "salam", variantIndex: nil), exercise: exercise, canPlayAnswer: true))
+    }
+
+    func testTheVerdictLineLosesItsPlayButtonToAClosestAnswerCard() {
+        XCTAssertFalse(verdictShowsPlay([AnswerReveal(kind: .closest, text: "salam", variantIndex: 0)]))
+        XCTAssertTrue(verdictShowsPlay([AnswerReveal(kind: .textbook, text: "salam", variantIndex: 0)]))
+        XCTAssertTrue(verdictShowsPlay([]))
+    }
+
+    func testARevealOpensOnATapAndClosesOnTheNext() {
+        let opened = toggledReveals([], .textbook)
+        XCTAssertEqual(opened, [.textbook])
+        XCTAssertEqual(toggledReveals(opened, .informal), [.textbook, .informal])
+        XCTAssertEqual(toggledReveals(opened, .textbook), [])
+    }
+
     func testProgressFraction() {
         XCTAssertEqual(sessionProgressFraction(completed: 0, total: 0), 0)
         XCTAssertEqual(sessionProgressFraction(completed: 1, total: 4), 0.25)
@@ -83,6 +147,7 @@ final class LessonFeedbackLogicTests: XCTestCase {
         let inst = instance()
         let box = ReportBox()
         let model = ReportIssueModel(
+            stage: .incorrect,
             build: { reasons, details in exerciseReportRequest(instance: inst, submittedText: "x", reasons: reasons, details: details, courseVersion: 1, audioFiles: []) },
             submit: { request in
                 if await box.shouldFail { throw URLError(.notConnectedToInternet) }

@@ -28,13 +28,33 @@ private enum Opened: Equatable {
 
 final class AppPathNavigatorTests: XCTestCase {
     func testStartMapsEveryCategoryToTheLessonRouteByName() {
-        let categories: [QDomain.SkillCategory] = [.standard, .story, .conversation, .song]
+        let categories: [QDomain.SkillCategory] = [.standard, .conversation, .song]
         for category in categories {
             XCTAssertEqual(
                 Opened(AppPathNavigator.start(skill("s1", unit: "u2", category: category))),
                 .lesson(unitKey: "u2", skillKey: "s1", practice: false, checkpoint: false, deepDive: nil),
                 "\(category)")
         }
+    }
+
+    func testAListeningLessonOpensTheLessonPlayerNotTheStoryReader() {
+        let listening = skill("l1", unit: "u2", category: .listening)
+        XCTAssertEqual(
+            Opened(AppPathNavigator.start(listening)),
+            .lesson(unitKey: "u2", skillKey: "l1", practice: false, checkpoint: false, deepDive: nil))
+        XCTAssertEqual(
+            Opened(AppPathNavigator.practice(listening)),
+            .lesson(unitKey: "u2", skillKey: "l1", practice: true, checkpoint: false, deepDive: nil))
+    }
+
+    func testAStoryOpensTheReaderDirectly() {
+        let story = skill("s1", unit: "u2", category: .story)
+        XCTAssertEqual(Opened(AppPathNavigator.start(story)), .push(.storyReader(unitKey: "u2", skillKey: "s1")))
+        XCTAssertEqual(Opened(AppPathNavigator.practice(story)), .push(.storyReader(unitKey: "u2", skillKey: "s1", practice: true)))
+        // A stowed story is retried through its lesson so a pass clears the stow.
+        XCTAssertEqual(
+            Opened(AppPathNavigator.retryStowed(skill("s1", unit: "u2", category: .story, stowed: true))),
+            .lesson(unitKey: "u2", skillKey: "s1", practice: false, checkpoint: false, deepDive: nil))
     }
 
     func testPracticeIsALocalPracticeRoute() {
@@ -47,6 +67,14 @@ final class AppPathNavigatorTests: XCTestCase {
         XCTAssertEqual(
             Opened(AppPathNavigator.retryStowed(skill("s1", stowed: true))),
             .lesson(unitKey: "u1", skillKey: "s1", practice: false, checkpoint: false, deepDive: nil))
+        if case .lesson(let route) = AppPathNavigator.retryStowed(skill("s1", stowed: true)) {
+            XCTAssertTrue(route.stowedRetry)
+        } else {
+            XCTFail("a stowed retry opens a lesson")
+        }
+        if case .lesson(let route) = AppPathNavigator.start(skill("s1")) {
+            XCTAssertFalse(route.stowedRetry)
+        }
     }
 
     func testCheckpointNamesTheTargetPosition() {
@@ -101,6 +129,19 @@ final class AppPathNavigatorTests: XCTestCase {
                 .lesson(unitKey: "u1", skillKey: "s3", practice: false, checkpoint: false, deepDive: nil),
                 .lesson(unitKey: "u1", skillKey: "s2", practice: true, checkpoint: false, deepDive: nil),
             ])
+    }
+
+    func testAPassedOverAlternateOpensAFirstAttemptPracticeRoute() {
+        var opened: [PathDestination] = []
+        let navigator = AppPathNavigator(open: { opened.append($0) })
+        navigator.firstAttempt(skill("s4", unit: "u3"))
+        guard case .lesson(let route)? = opened.first else { return XCTFail("expected a lesson") }
+        XCTAssertEqual(route.unitKey, "u3")
+        XCTAssertEqual(route.skillKey, "s4")
+        XCTAssertTrue(route.practice)
+        XCTAssertTrue(route.firstAttempt)
+        guard case .lesson(let plain) = AppPathNavigator.practice(skill("s4")) else { return XCTFail("expected a lesson") }
+        XCTAssertFalse(plain.firstAttempt)
     }
 
     func testSkillVocabularyRouteTitle() {
