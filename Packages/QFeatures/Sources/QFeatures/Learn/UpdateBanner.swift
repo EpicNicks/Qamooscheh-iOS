@@ -63,6 +63,13 @@ public struct UpdateBannerView: View {
                         .accentColor(Color(argb: p.primary))
                 } else if state.isBusy {
                     ProgressView()
+                } else if checking {
+                    HStack(spacing: Spacing.standard.s2) {
+                        ProgressView()
+                        Text(UpdateBannerView.checkingLabel)
+                            .font(.system(size: 13))
+                            .foregroundColor(Color(argb: p.textMuted))
+                    }
                 }
                 if offer.canUpdate {
                     Button(action: onUpdate) {
@@ -74,11 +81,11 @@ public struct UpdateBannerView: View {
                             .background(
                                 RoundedRectangle(cornerRadius: Radii.standard.md)
                                     .fill(Color(argb: p.primary))
-                                    .opacity(state.isBusy ? 0.5 : 1)
+                                    .opacity(state.isBusy || checking ? 0.5 : 1)
                             )
                     }
                     .buttonStyle(.plain)
-                    .disabled(state.isBusy)
+                    .disabled(state.isBusy || checking)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -98,7 +105,9 @@ public struct UpdateBannerView: View {
         .accessibilityElement(children: .contain)
         .alert(
             dialogTitle,
-            isPresented: Binding(get: { dialog != nil }, set: { if !$0 { onCancel() } }),
+            // Only once there is something to confirm: an alert already on screen keeps the content it opened with,
+            // so one opened while loading stayed on "Checking what's new..." after the preview arrived.
+            isPresented: Binding(get: { UpdateBannerView.presentsAlert(dialog) }, set: { if !$0 { onCancel() } }),
             actions: {
                 if case .ready = dialog {
                     Button("Update", action: onConfirm)
@@ -106,6 +115,18 @@ public struct UpdateBannerView: View {
                 Button("Cancel", role: .cancel, action: onCancel)
             },
             message: { Text(dialogMessage) })
+    }
+
+    private var checking: Bool { dialog == .loading }
+
+    static let checkingLabel = "Checking what's new\u{2026}"
+
+    /// Whether the confirm alert is up: a loaded preview or a failure, never the loading step (that shows on the banner).
+    static func presentsAlert(_ dialog: RollForwardDialogState?) -> Bool {
+        switch dialog {
+        case .none, .some(.loading): return false
+        case .some(.ready), .some(.failed): return true
+        }
     }
 
     private var dialogTitle: String {
@@ -116,7 +137,7 @@ public struct UpdateBannerView: View {
     private var dialogMessage: String {
         switch dialog {
         case .none: return ""
-        case .some(.loading): return "Checking what's new\u{2026}"
+        case .some(.loading): return UpdateBannerView.checkingLabel
         case .some(.failed(let message)): return message
         case .some(.ready(let c)):
             var lines: [String] = []
