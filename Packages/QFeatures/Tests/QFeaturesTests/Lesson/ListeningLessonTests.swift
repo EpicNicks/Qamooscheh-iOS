@@ -15,6 +15,21 @@ private final class ListenGrader: Grader {
     func xp(verdict: String, attempt: Int, usedHint: Bool, retype: Bool, retypeNumber: Int?) -> Int { 0 }
 }
 
+/// A grader that prices the answer itself, with reasons and lines (fa v107 and later).
+private final class ReasonGrader: Grader {
+    let hinted: Bool
+    init(hinted: Bool) { self.hinted = hinted }
+
+    func gradeEnvelope(_ request: GraderRequest) -> GraderResponse {
+        if hinted {
+            return GraderResponse(verdict: "Correct", matchedAnswer: request.acceptedAnswers.first, correct: true, xp: 5, xpBase: 10, xpReasons: ["first_try", "hint_halved"], xpLines: ["Right first time", "Hint used"])
+        }
+        return GraderResponse(verdict: "Correct", matchedAnswer: request.acceptedAnswers.first, correct: true, xp: 10, xpBase: 10, xpReasons: ["first_try"], xpLines: ["Right first time"])
+    }
+
+    func xp(verdict: String, attempt: Int, usedHint: Bool, retype: Bool, retypeNumber: Int?) -> Int { 0 }
+}
+
 final class ListeningLessonTests: XCTestCase {
     private func listening(_ answer: String, audio: AudioMap? = ["v": ["a.mp3"]]) -> ExerciseArtifact {
         ExerciseArtifact(type: .listenType, scriptMode: .native, prompt: "p", answer: [answer], tags: [answer], promptAudio: audio)
@@ -92,7 +107,8 @@ final class ListeningLessonTests: XCTestCase {
         thrice.recordPlay(key: key)
         thrice.recordPlay(key: key)
         let many = thrice.submit("a")
-        XCTAssertEqual(many?.xpGained, 5)
+        // Three plays price it as a third attempt: 3 XP, as the backend AnswerXp.
+        XCTAssertEqual(many?.xpGained, 3)
         XCTAssertEqual(many?.extraPlays, true)
     }
 
@@ -188,5 +204,36 @@ final class ListeningLessonTests: XCTestCase {
         XCTAssertEqual(ListenPromptCopy.playsLeftText(1), "1 play left")
         XCTAssertEqual(ListenPromptCopy.playsLeftText(0), "No plays left")
         XCTAssertEqual(ListenPromptCopy.playLabel(playsLeft: 2), "Play audio, 2 plays left")
+    }
+
+    // Extra plays priced it like a retry: the grader's "Right first time" is replaced, as Android swaps RETRY for EXTRA_PLAYS.
+    func testExtraPlaysReplaceTheGradersReason() {
+        var e = engine([listening("a")], grader: ReasonGrader(hinted: false))
+        let key = e.state.current?.key ?? ""
+        for _ in 0..<3 { e.recordPlay(key: key) }
+        let out = e.submit("a")
+        XCTAssertEqual(out?.xpGained, 3)
+        XCTAssertEqual(out?.feedback.xp, 3)
+        XCTAssertEqual(out?.feedback.xpBase, 3)
+        XCTAssertEqual(out?.feedback.xpReasons, [XpReasonText.extraPlaysCode])
+        XCTAssertEqual(out?.feedback.xpExplanation, [Listening.extraPlaysNote])
+    }
+
+    func testExtraPlaysWithAHintKeepTheGradersHintLine() {
+        var e = engine([listening("a")], grader: ReasonGrader(hinted: true))
+        let key = e.state.current?.key ?? ""
+        for _ in 0..<3 { e.recordPlay(key: key) }
+        let out = e.submit("a", usedHint: true)
+        XCTAssertEqual(out?.xpGained, 2)
+        XCTAssertEqual(out?.feedback.xpReasons, [XpReasonText.extraPlaysCode, "hint_halved"])
+        XCTAssertEqual(out?.feedback.xpExplanation, [Listening.extraPlaysNote, "Hint used"])
+    }
+
+    func testOnePlayKeepsTheGradersXpAndReason() {
+        var e = engine([listening("a")], grader: ReasonGrader(hinted: false))
+        e.recordPlay(key: e.state.current?.key ?? "")
+        let out = e.submit("a")
+        XCTAssertEqual(out?.xpGained, 10)
+        XCTAssertEqual(out?.feedback.xpExplanation, ["Right first time"])
     }
 }
