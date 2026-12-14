@@ -74,6 +74,11 @@ final class PathScreenLogicTests: XCTestCase {
         let current = pathSkillFixture("a", status: .current)
         XCTAssertEqual(pathPrimaryAction(current, siblings: [current, taken]), .startLesson)
 
+        XCTAssertEqual(skillActions(skipped, nextSkipTarget: nil, siblings: [skipped, taken]).primaryLabel, "Start lesson")
+        XCTAssertEqual(skillActions(skipped, nextSkipTarget: nil, siblings: [skipped]).primaryLabel, "Practice")
+        XCTAssertEqual(
+            lessonPopoverActions(skipped, nextSkipTarget: nil, themeIndex: nil, siblings: [skipped, taken]).primaryLabel, "Start lesson")
+
         let navigator = RecordingNavigator()
         navigator.performPrimary(skipped, siblings: [skipped, taken])
         XCTAssertEqual(navigator.calls, ["first:a"])
