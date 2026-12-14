@@ -59,6 +59,9 @@ public struct AppEnvironment: @unchecked Sendable {
     public let storyReader: StoryReaderServices?
     /// Sends reader completions an earlier run left queued; the app calls it when it becomes active. No-op in tests.
     public let flushReaderCompletions: @Sendable () async -> Void
+    /// Keeps the lesson reading aids in step with /v1/prefs/display and knows whether the vowel-marks offer was
+    /// answered; nil in tests.
+    public let displayPrefs: DisplayPrefsSync?
 
     public init(
         profile: ProfileService,
@@ -87,8 +90,10 @@ public struct AppEnvironment: @unchecked Sendable {
         reminders: ReminderService? = nil,
         path: PathServices? = nil,
         storyReader: StoryReaderServices? = nil,
-        flushReaderCompletions: @escaping @Sendable () async -> Void = {}
+        flushReaderCompletions: @escaping @Sendable () async -> Void = {},
+        displayPrefs: DisplayPrefsSync? = nil
     ) {
+        self.displayPrefs = displayPrefs
         self.flushReaderCompletions = flushReaderCompletions
         self.storyReader = storyReader
         self.path = path
@@ -207,6 +212,8 @@ public struct AppEnvironment: @unchecked Sendable {
         let cardStore = CardStateStore(store: contentStore)
         let completedStore = CompletedLessonsStore(store: contentStore)
         let prefsProvider = PrefsSyncProvider(api: PrefsRepository(client: client))
+        let displayPrefs = DisplayPrefsSync(api: DisplayPrefsRepository(client: client))
+        displayPrefs.observeLocalChanges()
         let forget: @Sendable (String) async -> Void = { uid in
             guard !uid.isEmpty else { return }
             await reminders?.cancelAll()
@@ -285,7 +292,8 @@ public struct AppEnvironment: @unchecked Sendable {
                     return await prefsProvider.sync(userId: uid, courseCode: code).prefs?.preferredVoice
                 },
                 files: contentStore, submitter: readingSubmitter),
-            flushReaderCompletions: { await readingSubmitter.flushPending(ignoreBackoff: true) })
+            flushReaderCompletions: { await readingSubmitter.flushPending(ignoreBackoff: true) },
+            displayPrefs: displayPrefs)
     }
 }
 

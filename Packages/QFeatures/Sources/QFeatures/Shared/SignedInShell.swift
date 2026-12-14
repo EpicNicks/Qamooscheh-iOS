@@ -123,6 +123,8 @@ public final class SignedInShell: ObservableObject {
                 await noteFailure(error)
             }
             if let user = uid {
+                // The reading aids follow the learner across devices (ledger display-prefs-sync).
+                await app.displayPrefs?.sync(userId: user, courseCode: active.code)
                 let sync = app.makePrefsSync(user, active.code)
                 _ = try? await sync.sync()
                 goalXp = await sync.prefs?.dailyGoalXp

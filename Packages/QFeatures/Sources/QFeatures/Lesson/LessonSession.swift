@@ -57,6 +57,8 @@ public struct LessonDependencies {
     public var checkpointDraft: CheckpointDraftStore
     /// Mints a checkpoint's submission id (once per attempt; a retry after a failed send reuses it).
     public var newSubmissionId: () -> String
+    /// Records the vowel-marks offer's answer on the account (true: the marks were turned off).
+    public var answerVowelMarksOffer: (Bool) -> Void
 
     public init(
         grader: Grader? = nil,
@@ -80,8 +82,10 @@ public struct LessonDependencies {
         submitCheckpoint: CheckpointSubmitFunction? = nil,
         newSubmissionId: @escaping () -> String = { UUID().uuidString.lowercased() },
         onRejectionShown: @escaping @Sendable ([String]) -> Void = { _ in },
-        checkpointDraft: CheckpointDraftStore = .none
+        checkpointDraft: CheckpointDraftStore = .none,
+        answerVowelMarksOffer: @escaping (Bool) -> Void = { _ in }
     ) {
+        self.answerVowelMarksOffer = answerVowelMarksOffer
         self.checkpointDraft = checkpointDraft
         self.onRejectionShown = onRejectionShown
         self.grader = grader
@@ -171,6 +175,8 @@ public final class LessonSession: ObservableObject {
     @Published public private(set) var storyResults: [Int: Bool] = [:]
     @Published public var showingSettings = false
     @Published public var confirmingLeave = false
+    /// The one-time "read without vowel marks?" offer is up (ledger vowel-marks-offer); it comes before the first exercise.
+    @Published public private(set) var vowelMarksOffer: Bool
     /// Why the last checkpoint submit failed; the answers are kept and the learner can try again.
     @Published public private(set) var checkpointError: String?
 
@@ -207,7 +213,8 @@ public final class LessonSession: ObservableObject {
         var unsaved: Bool
     }
 
-    public init(setup: LessonSetup, prefs: LocalPrefs = LocalPrefs(), serverPrefs: LessonServerPrefs = LessonServerPrefs(), dependencies: LessonDependencies) {
+    public init(setup: LessonSetup, prefs: LocalPrefs = LocalPrefs(), serverPrefs: LessonServerPrefs = LessonServerPrefs(), dependencies: LessonDependencies, offerVowelMarks: Bool = false) {
+        self.vowelMarksOffer = offerVowelMarks
         self.setup = setup
         self.deps = dependencies
         self.prefs = prefs
@@ -617,6 +624,14 @@ public final class LessonSession: ObservableObject {
     }
 
     // MARK: Prefs
+
+    /// The vowel-marks offer was answered; closing it any other way keeps the marks. Asked once per account.
+    public func answerVowelMarksOffer(turnOff: Bool) {
+        guard vowelMarksOffer else { return }
+        vowelMarksOffer = false
+        if turnOff { updatePrefs { $0.showVowelMarks = false } }
+        deps.answerVowelMarksOffer(turnOff)
+    }
 
     public func updatePrefs(_ change: (inout LocalPrefs) -> Void) {
         commitPending()
