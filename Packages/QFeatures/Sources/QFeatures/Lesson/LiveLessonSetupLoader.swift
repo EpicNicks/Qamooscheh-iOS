@@ -106,6 +106,8 @@ public struct LiveLessonSetupLoader: LessonSetupLoading {
     private let sessionPlan: SessionPlanFunction
     private let lessonPlan: LessonPlanFunction
     private let prefs: @Sendable () async -> PrefsSync?
+    /// The lessons this device holds as completed for a course (`CompletedLessonsStore`, Android progress.completedLessonKeys).
+    private let completedLessons: @Sendable (_ courseCode: String) async -> Set<String>
 
     public init(
         course: @escaping @Sendable () async throws -> CourseRef?,
@@ -118,7 +120,8 @@ public struct LiveLessonSetupLoader: LessonSetupLoading {
         position: @escaping @Sendable () async -> PositionRef? = { nil },
         sessionPlan: @escaping SessionPlanFunction = LiveLessonSetupLoader.offlinePlan,
         lessonPlan: @escaping LessonPlanFunction = LiveLessonSetupLoader.offlineLessonPlan,
-        prefs: @escaping @Sendable () async -> PrefsSync? = { nil }
+        prefs: @escaping @Sendable () async -> PrefsSync? = { nil },
+        completedLessons: @escaping @Sendable (String) async -> Set<String> = { _ in [] }
     ) {
         self.course = course
         self.userId = userId
@@ -131,6 +134,7 @@ public struct LiveLessonSetupLoader: LessonSetupLoading {
         self.sessionPlan = sessionPlan
         self.lessonPlan = lessonPlan
         self.prefs = prefs
+        self.completedLessons = completedLessons
     }
 
     /// The cursor plan with no server: the position's skill, at the course's version.
@@ -162,6 +166,7 @@ public struct LiveLessonSetupLoader: LessonSetupLoading {
         let checkpoints = CheckpointRepository(client: client)
         let lessons = LessonRepository(client: client)
         let reader = CourseContentReader(store: files)
+        let completed = CompletedLessonsStore(store: files)
         return LiveLessonSetupLoader(
             course: pinnedCourse,
             userId: { await store.load()?.userId },
@@ -179,7 +184,11 @@ public struct LiveLessonSetupLoader: LessonSetupLoading {
             position: position,
             sessionPlan: { found, at in try await lessons.plan(course: found, position: at) },
             lessonPlan: { found, key in try await lessons.deepDivePlan(course: found, lessonKey: key) },
-            prefs: prefs
+            prefs: prefs,
+            completedLessons: { code in
+                guard let id = await store.load()?.userId, !id.isEmpty else { return [] }
+                return await completed.keys(userId: id, courseCode: code)
+            }
         )
     }
 
@@ -208,7 +217,13 @@ public struct LiveLessonSetupLoader: LessonSetupLoading {
         }
         if route.practice {
             guard let unitKey = route.unitKey, let skill = tapped else { throw LessonLoadError.contentMissing }
-            return await practiceSetup(course: onDisk, unitKey: unitKey, skillKey: route.skillKey, skill: skill)
+            // A passed-over fork alternate is a first attempt, graded unless completed since (Android planSession PRACTICE `first`).
+            var graded = false
+            if route.firstAttempt {
+                let held = await completedLessons(pin.code)
+                graded = !held.contains(route.skillKey)
+            }
+            return await practiceSetup(course: onDisk, unitKey: unitKey, skillKey: route.skillKey, skill: skill, graded: graded)
         }
         return try await plannedSetup(route, pin: pin, onDisk: onDisk)
     }
@@ -233,8 +248,9 @@ public struct LiveLessonSetupLoader: LessonSetupLoading {
         return await cards(id)
     }
 
-    /// A passed lesson again (Android PRACTICE): the tapped skill whole, from the version on disk; nothing is submitted.
-    private func practiceSetup(course found: CourseRef, unitKey: String, skillKey: String, skill: SkillArtifact) async -> LessonSetup {
+    /// A passed lesson again (Android PRACTICE): the tapped skill whole, from the version on disk; nothing is submitted
+    /// unless `graded` (a passed-over fork alternate's first attempt), which is submitted under that version.
+    private func practiceSetup(course found: CourseRef, unitKey: String, skillKey: String, skill: SkillArtifact, graded: Bool) async -> LessonSetup {
         let held = await cardsForUser()
         let ref = SkillRef(unitKey: unitKey, skillKey: skillKey)
         return LessonSetup(
@@ -242,7 +258,7 @@ public struct LiveLessonSetupLoader: LessonSetupLoading {
             courseVersion: found.version,
             instances: buildInstances(skills: [(ref: ref, skill: skill)], cards: held),
             exerciseCountBySkill: [skillKey: skill.exercises.count],
-            practice: true
+            practice: !graded
         )
     }
 

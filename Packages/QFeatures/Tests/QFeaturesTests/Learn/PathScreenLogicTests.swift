@@ -12,6 +12,7 @@ private final class RecordingNavigator: PathNavigator {
     var calls: [String] = []
     func startLesson(_ skill: PathSkill) { calls.append("start:\(skill.skillKey)") }
     func practice(_ skill: PathSkill) { calls.append("practice:\(skill.skillKey)") }
+    func firstAttempt(_ skill: PathSkill) { calls.append("first:\(skill.skillKey)") }
     func retryStowed(_ skill: PathSkill) { calls.append("retry:\(skill.skillKey)") }
     func checkpoint(_ target: PositionKey) { calls.append("checkpoint:\(target.skillKey)") }
     func reviewVocabulary(_ skill: PathSkill) { calls.append("vocab:\(skill.skillKey)") }
@@ -59,6 +60,39 @@ final class PathScreenLogicTests: XCTestCase {
         XCTAssertEqual(pathPrimaryAction(pathSkillFixture("a", status: .current)), .startLesson)
         XCTAssertEqual(pathPrimaryAction(pathSkillFixture("a", status: .unlocked)), .practice)
         XCTAssertEqual(pathPrimaryAction(pathSkillFixture("a", status: .locked)), .practice)
+    }
+
+    func testAPassedOverForkAlternateIsAFirstAttempt() {
+        let skipped = pathSkillFixture("a", status: .unlocked)
+        let taken = pathSkillFixture("b", status: .unlocked, completed: true)
+        XCTAssertEqual(pathPrimaryAction(skipped, siblings: [skipped, taken]), .firstAttempt)
+        // Completed itself, or a lone lesson tested out of: practice.
+        let done = pathSkillFixture("a", status: .unlocked, completed: true)
+        XCTAssertEqual(pathPrimaryAction(done, siblings: [done, taken]), .practice)
+        XCTAssertEqual(pathPrimaryAction(skipped, siblings: [skipped]), .practice)
+        // Still current: started as the cursor's lesson.
+        let current = pathSkillFixture("a", status: .current)
+        XCTAssertEqual(pathPrimaryAction(current, siblings: [current, taken]), .startLesson)
+
+        let navigator = RecordingNavigator()
+        navigator.performPrimary(skipped, siblings: [skipped, taken])
+        XCTAssertEqual(navigator.calls, ["first:a"])
+    }
+
+    func testSiblingsAreTheSkillsAtItsStandardPosition() {
+        let a = pathSkillFixture("a", status: .unlocked)
+        let b = pathSkillFixture("b", status: .unlocked, completed: true)
+        let c = pathSkillFixture("c", status: .current)
+        let unit = PathUnit(
+            unitKey: "u1", title: "U",
+            standardPositions: [
+                PathPosition(positionIndex: 0, status: .unlocked, skills: [a, b]),
+                PathPosition(positionIndex: 1, status: .current, skills: [c]),
+            ],
+            otherSkills: [])
+        XCTAssertEqual(pathSiblings(of: a, in: [unit]).map { $0.skillKey }, ["a", "b"])
+        XCTAssertEqual(pathSiblings(of: c, in: [unit]).map { $0.skillKey }, ["c"])
+        XCTAssertEqual(pathSiblings(of: pathSkillFixture("z", status: .unlocked), in: [unit]), [])
     }
 
     func testPopoverLabelForAStowedLessonRetries() {

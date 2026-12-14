@@ -223,7 +223,7 @@ private struct PathGroupSheetHost: View {
             skills: skills,
             actions: { lessonPopoverActions($0, nextSkipTarget: nextSkip, themeIndex: themeIndex, stowableLessonKeys: stowable) },
             palette: palette,
-            onPrimary: { navigator.performPrimary($0) },
+            onPrimary: { navigator.performPrimary($0, siblings: pathSiblings(of: $0, in: state.units)) },
             onDeepDive: { deepDiveKey = $0.skillKey },
             onSkip: { _, target in navigator.checkpoint(target) },
             onReviewVocabulary: { navigator.reviewVocabulary($0) },
@@ -449,7 +449,7 @@ private struct PathReadyView: View {
                 palette: palette,
                 onPrimary: {
                     onClosePopover()
-                    navigator.performPrimary(skill)
+                    navigator.performPrimary(skill, siblings: pathSiblings(of: skill, in: state.units))
                 },
                 onDeepDive: deepDive,
                 onSkip: skip,

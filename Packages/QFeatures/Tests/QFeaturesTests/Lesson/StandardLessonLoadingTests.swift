@@ -46,7 +46,8 @@ private func makeLoader(
     downloaded: Set<Int>,
     planned: SessionPlanResponse,
     calls: Calls = Calls(),
-    position: PositionRef? = PositionRef(unitKey: "u1", skillKey: "a")
+    position: PositionRef? = PositionRef(unitKey: "u1", skillKey: "a"),
+    completed: Set<String> = []
 ) -> LiveLessonSetupLoader {
     let content = LessonContentSource(
         skill: { course, unitKey, skillKey in files["v\(course.version)/\(unitKey)/\(skillKey)"] },
@@ -69,7 +70,8 @@ private func makeLoader(
         lessonPlan: { course, key in
             calls.add("lesson v\(course.version) \(key)")
             return planned
-        }
+        },
+        completedLessons: { code in code == "fa" ? completed : [] }
     )
 }
 
@@ -100,6 +102,38 @@ final class StandardLessonLoadingTests: XCTestCase {
         XCTAssertEqual(setup?.instances.map { $0.key }, ["u1/a/0", "u1/a/1", "u1/a/2"])
         XCTAssertEqual(setup?.courseVersion, 4)
         XCTAssertTrue(calls.values.isEmpty, "practice needs no plan")
+    }
+
+    func testAPassedOverForkAlternateIsGradedUnlessCompletedSince() async throws {
+        let calls = Calls()
+        let files = ["v4/u1/a": lesson("a", count: 3)]
+        let route = LessonRoute(unitKey: "u1", skillKey: "a", practice: true, firstAttempt: true)
+        let first = makeLoader(pins: { ref(4) }, files: files, downloaded: [4], planned: plan(version: 4, [("u1", "z")]), calls: calls)
+        let graded = try await first.setup(for: route)
+        XCTAssertEqual(graded?.practice, false)
+        XCTAssertEqual(graded?.instances.map { $0.key }, ["u1/a/0", "u1/a/1", "u1/a/2"])
+        XCTAssertEqual(graded?.courseVersion, 4)
+        XCTAssertTrue(calls.values.isEmpty, "played whole, not planned")
+
+        let since = makeLoader(pins: { ref(4) }, files: files, downloaded: [4], planned: plan(version: 4, [("u1", "z")]), completed: ["a"])
+        let replay = try await since.setup(for: route)
+        XCTAssertEqual(replay?.practice, true)
+    }
+
+    func testAPracticeReplayLeavesOutWhatItCannotPlayButASubmittedOneDeclines() throws {
+        let unknown = ExerciseArtifact(type: .unknown, scriptMode: .native, prompt: "p", answer: ["x"])
+        let skill = SkillArtifact(id: "a", title: "a", exercises: [word("a0"), unknown, word("a2")])
+        let instances = buildInstances(skills: [(ref: SkillRef(unitKey: "u1", skillKey: "a"), skill: skill)], cards: [:])
+        let practice = LessonSetup(courseCode: "fa", courseVersion: 4, instances: instances, practice: true)
+        let route = LessonRoute(unitKey: "u1", skillKey: "a", practice: true)
+        XCTAssertEqual(try LessonEnvironment.screened(practice, route: route).instances.map { $0.key }, ["u1/a/0", "u1/a/2"])
+        // A first attempt the loader graded is submitted, so it is declined like any lesson.
+        var graded = practice
+        graded.practice = false
+        let first = LessonRoute(unitKey: "u1", skillKey: "a", practice: true, firstAttempt: true)
+        XCTAssertThrowsError(try LessonEnvironment.screened(graded, route: first)) { error in
+            XCTAssertEqual(error as? LessonLoadError, .unplayable)
+        }
     }
 
     func testStowedRetryIsPlannedByName() async throws {
@@ -234,6 +268,24 @@ final class LessonServerPrefsTests: XCTestCase {
         await loader.saveScriptMode(.romanized)
         let failed = await sync.prefs
         XCTAssertEqual(failed?.scriptMode, .native)
+    }
+
+    func testAnOfflineScriptModeSaveIsRolledBackNotLeftPending() async {
+        let server = PrefsServer()
+        let defaults = UserDefaults(suiteName: "lesson.prefs." + UUID().uuidString)!
+        let sync = PrefsSync(userId: "user-1", courseCode: "fa", api: server, defaults: defaults)
+        let loader = makeLoader(sync)
+        _ = await loader.serverPrefs()
+        server.failSaves(with: URLError(.notConnectedToInternet))
+        await loader.saveScriptMode(.romanized)
+        let offline = await sync.prefs
+        XCTAssertEqual(offline?.scriptMode, .native)
+        let pending = await sync.hasPendingEdit
+        XCTAssertFalse(pending)
+        // Back online, nothing old is sent.
+        server.failSaves(with: nil)
+        _ = try? await sync.sync()
+        XCTAssertEqual(server.saved, [])
     }
 
     func testNoPrefsSyncMeansDefaults() async {

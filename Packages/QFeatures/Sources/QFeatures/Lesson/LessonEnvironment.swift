@@ -36,8 +36,11 @@ public struct LessonRoute: Identifiable, Equatable, Sendable {
     public var includeRoughSpots: Bool
     /// A stowed lesson tried again: planned by name (GET /v1/sessions/for-lesson, Android's DeepDiveRoute), not from the cursor.
     public var stowedRetry: Bool
+    /// A practice route to a fork alternate passed over when its sibling moved the cursor on (Android PracticeRoute
+    /// `first`): a first attempt, played whole and submitted unless this device has it completed since.
+    public var firstAttempt: Bool
 
-    public init(id: UUID = UUID(), unitKey: String? = nil, skillKey: String, practice: Bool = false, checkpointSummary: String? = nil, checkpoint: Bool = false, remixThemeIds: [String]? = nil, exerciseRefs: [StarredPracticeExercise]? = nil, exerciseCourseVersion: Int? = nil, deepDiveLessonKey: String? = nil, remixContents: RemixContents? = nil, hardcore: Bool = false, includeRoughSpots: Bool = false, origin: LessonOrigin = .path, stowedRetry: Bool = false) {
+    public init(id: UUID = UUID(), unitKey: String? = nil, skillKey: String, practice: Bool = false, checkpointSummary: String? = nil, checkpoint: Bool = false, remixThemeIds: [String]? = nil, exerciseRefs: [StarredPracticeExercise]? = nil, exerciseCourseVersion: Int? = nil, deepDiveLessonKey: String? = nil, remixContents: RemixContents? = nil, hardcore: Bool = false, includeRoughSpots: Bool = false, origin: LessonOrigin = .path, stowedRetry: Bool = false, firstAttempt: Bool = false) {
         self.id = id
         self.unitKey = unitKey
         self.skillKey = skillKey
@@ -53,6 +56,7 @@ public struct LessonRoute: Identifiable, Equatable, Sendable {
         self.includeRoughSpots = includeRoughSpots
         self.origin = origin
         self.stowedRetry = stowedRetry
+        self.firstAttempt = firstAttempt
     }
 
     /// This route launched from `origin`.
@@ -301,9 +305,9 @@ public struct LessonEnvironment {
         )
     }
 
-    /// The setup with the exercises this build can't play dealt with. A lesson, story or checkpoint is submitted with an answer for every exercise, so one holding such an exercise is declined (`LessonLoadError.unplayable`); a remix or saved-words practice just leaves it out.
+    /// The setup with the exercises this build can't play dealt with. A lesson, story or checkpoint is submitted with an answer for every exercise, so one holding such an exercise is declined (`LessonLoadError.unplayable`); a remix, saved-words practice or a practice replay (nothing submitted) just leaves it out (Android: only submitted modes decline).
     static func screened(_ setup: LessonSetup, route: LessonRoute) throws -> LessonSetup {
-        let submitted = !route.isRemix && route.exerciseRefs == nil
+        let submitted = !route.isRemix && route.exerciseRefs == nil && !setup.practice
         switch screenUnplayable(setup.instances, submitted: submitted, exercise: { $0.exercise }) {
         case .decline:
             throw LessonLoadError.unplayable
@@ -319,10 +323,11 @@ public struct LessonEnvironment {
         // The queue is per user: with nobody signed in the lesson must not start, because its answers would have nowhere to be saved.
         guard let id = await userId(), !id.isEmpty else { throw LessonEnvironmentError.signedOut }
         guard var setup = try await loader.setup(for: route) else { return nil }
+        // A passed-over fork alternate's first attempt is graded; the loader decides (it knows the completed lessons).
+        if route.practice && !route.firstAttempt { setup.practice = true }
         setup = try Self.screened(setup, route: route)
         // A checkpoint with nothing left to test is still submitted, to move the learner on.
         if setup.instances.isEmpty && setup.checkpoint?.requiresTest != false { return nil }
-        if route.practice { setup.practice = true }
         if route.checkpointSummary != nil { setup.checkpointSummary = route.checkpointSummary }
         let prefs = prefsStore.current(userId: id)
         let server = await loader.serverPrefs()

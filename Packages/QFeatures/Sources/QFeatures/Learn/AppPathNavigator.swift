@@ -32,6 +32,7 @@ public struct AppPathNavigator: PathNavigator {
 
     public func startLesson(_ skill: PathSkill) { open(AppPathNavigator.start(skill, origin: origin)) }
     public func practice(_ skill: PathSkill) { open(AppPathNavigator.practice(skill, origin: origin)) }
+    public func firstAttempt(_ skill: PathSkill) { open(AppPathNavigator.firstAttempt(skill, origin: origin)) }
     public func retryStowed(_ skill: PathSkill) { open(AppPathNavigator.retryStowed(skill, origin: origin)) }
     public func checkpoint(_ target: PositionKey) { open(AppPathNavigator.checkpoint(target, origin: origin)) }
     public func reviewVocabulary(_ skill: PathSkill) { open(AppPathNavigator.vocabulary(skill)) }
@@ -58,6 +59,12 @@ public struct AppPathNavigator: PathNavigator {
     public static func practice(_ skill: PathSkill, origin: LessonOrigin = .path) -> PathDestination {
         if skill.category == .story { return storyReader(skill, practice: true, origin: origin) }
         return .lesson(LessonRoute(unitKey: skill.unitKey, skillKey: skill.skillKey, practice: true, origin: origin))
+    }
+
+    /// A passed-over fork alternate (Android PracticeRoute `first = true`): played whole like practice, but the loader
+    /// submits it unless the device has it completed since.
+    public static func firstAttempt(_ skill: PathSkill, origin: LessonOrigin = .path) -> PathDestination {
+        .lesson(LessonRoute(unitKey: skill.unitKey, skillKey: skill.skillKey, practice: true, origin: origin, firstAttempt: true))
     }
 
     /// A stowed lesson, planned by name (Android DeepDiveRoute) and submitted, so a pass clears the stow.

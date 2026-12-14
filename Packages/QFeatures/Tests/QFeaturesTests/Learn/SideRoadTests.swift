@@ -128,6 +128,7 @@ private final class RecordingNavigator: PathNavigator {
     var calls: [String] = []
     func startLesson(_ skill: PathSkill) { calls.append("start:\(skill.skillKey)") }
     func practice(_ skill: PathSkill) { calls.append("practice:\(skill.skillKey)") }
+    func firstAttempt(_ skill: PathSkill) { calls.append("first:\(skill.skillKey)") }
     func retryStowed(_ skill: PathSkill) { calls.append("retry:\(skill.skillKey)") }
     func checkpoint(_ target: PositionKey) { calls.append("checkpoint") }
     func reviewVocabulary(_ skill: PathSkill) { calls.append("vocab") }

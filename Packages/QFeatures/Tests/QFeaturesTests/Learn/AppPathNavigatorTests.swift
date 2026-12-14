@@ -131,6 +131,19 @@ final class AppPathNavigatorTests: XCTestCase {
             ])
     }
 
+    func testAPassedOverAlternateOpensAFirstAttemptPracticeRoute() {
+        var opened: [PathDestination] = []
+        let navigator = AppPathNavigator(open: { opened.append($0) })
+        navigator.firstAttempt(skill("s4", unit: "u3"))
+        guard case .lesson(let route)? = opened.first else { return XCTFail("expected a lesson") }
+        XCTAssertEqual(route.unitKey, "u3")
+        XCTAssertEqual(route.skillKey, "s4")
+        XCTAssertTrue(route.practice)
+        XCTAssertTrue(route.firstAttempt)
+        guard case .lesson(let plain) = AppPathNavigator.practice(skill("s4")) else { return XCTFail("expected a lesson") }
+        XCTAssertFalse(plain.firstAttempt)
+    }
+
     func testSkillVocabularyRouteTitle() {
         XCTAssertEqual(AppRoute.skillVocabulary(unitKey: "u1", skillKey: nil).title, "Vocabulary")
         XCTAssertNotEqual(AppRoute.skillVocabulary(unitKey: "u1", skillKey: nil), AppRoute.skillVocabulary(unitKey: "u1", skillKey: "a"))
