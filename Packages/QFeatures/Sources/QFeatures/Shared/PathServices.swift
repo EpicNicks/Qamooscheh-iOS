@@ -72,12 +72,17 @@ public struct PathServices: @unchecked Sendable {
                 guard PathServices.isSafeCode(code) else { throw URLError(.badURL) }
                 return try await client.send(.get, "/v1/activity/\(code)")
             })
-        let downloader = CourseDownloader(cdn: CdnClient(baseURL: cdnBaseURL), store: contentStore)
+        // The downloader checks and fills the device's own store, never the files fetched for reading.
+        let diskStore = (contentStore as? RemoteContentStore)?.diskStore ?? contentStore
+        let downloader = CourseDownloader(cdn: CdnClient(baseURL: cdnBaseURL), store: diskStore)
         let updater = ContentUpdater(downloader: downloader)
 
         return PathServices(
             repository: repository,
-            themeIndex: { course in (try? reader.themeLibrary(course))?.index },
+            themeIndex: { course in
+                await reader.prefetchThemeLessons(course)
+                return (try? reader.themeLibrary(course))?.index
+            },
             isDownloaded: { course in reader.isDownloaded(course) },
             download: { course, onProgress in
                 try await downloader.download(
@@ -128,9 +133,19 @@ public struct LivePathRepository: PathRepository {
         self.activityFetch = activity
     }
 
+    /// The pinned version's path; while a newer pin is still downloading, the newest older version on the device
+    /// (the older version stays in use until the update is on the device). Lessons outside the download are fetched
+    /// when online; offline, their units show only a header.
     public func pathContent(course: CourseRef) async throws -> PathContent {
-        guard reader.isDownloaded(course) else { throw PathContentError.notDownloaded }
-        guard let content = try reader.pathUnits(course) else { throw PathContentError.unreadable }
+        var found = course
+        if !reader.isDownloaded(course) {
+            guard let older = reader.newestDownloaded(code: course.code, below: course.version) else {
+                throw PathContentError.notDownloaded
+            }
+            found = older
+        }
+        await reader.prefetchSkills(found)
+        guard let content = try reader.pathUnits(found) else { throw PathContentError.unreadable }
         return PathContent(units: content)
     }
 
@@ -182,6 +197,12 @@ public extension CourseContentReader {
         var inputs: [PathUnitInput] = []
         for ref in manifest.units {
             guard let unit = try unitArtifact(course, path: ref.path) else { return nil }
+            let skillRefs = unit.positions.flatMap { $0.skills }
+            // A skill neither downloaded nor fetched (offline, outside the window): the unit shows only its header.
+            if canReachCdn, skillRefs.contains(where: { !hasFile(course, path: $0.path) }) {
+                inputs.append(PathUnitInput(unitKey: unit.id, title: unit.title, standardPositions: [], otherSkills: [], unavailableOffline: true))
+                continue
+            }
             var standard: [PathPositionInput] = []
             var others: [PathSkillInput] = []
             for position in unit.positions {

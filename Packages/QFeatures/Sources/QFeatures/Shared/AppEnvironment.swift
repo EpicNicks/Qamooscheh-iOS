@@ -155,15 +155,18 @@ public struct AppEnvironment: @unchecked Sendable {
     /// (where the lesson pipeline keeps them), and a voice previewer when the platform has speech.
     public static func live(
         baseURL: URL, clientHeader: String, sessions: SessionStore,
-        cdnBaseURL: URL = URL(string: "https://cdn.parsling.com")!,
+        cdnBaseURL: URL = ContentCdn.defaultBaseURL,
         flushQueue: (@Sendable (String) async -> Void)? = nil
     ) -> AppEnvironment {
         let client = ApiClient(baseURL: baseURL, clientHeader: clientHeader, store: sessions)
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSTemporaryDirectory())
-        let store = FileContentStore(root: support.appendingPathComponent("content", isDirectory: true))
+        // Downloaded course files first; what the learner chose not to download comes from the CDN when online.
+        let store = RemoteContentStore(
+            disk: FileContentStore(root: support.appendingPathComponent("content", isDirectory: true)), cdnBaseURL: cdnBaseURL)
         #if canImport(AVFoundation)
-        let previewer: VoicePreviewing? = RecordingVoicePreviewer(player: StoreRecordingPlayer(read: { key in try? store.read(key) }))
+        let previewer: VoicePreviewing? = RecordingVoicePreviewer(player: StoreRecordingPlayer(
+            read: { key in try? store.read(key) }, fetch: { key in await store.fetch(key) }))
         #else
         let previewer: VoicePreviewing? = nil
         #endif
@@ -180,7 +183,7 @@ public struct AppEnvironment: @unchecked Sendable {
         contentStore: ContentFileStore,
         afterFlashcardSubmit: (@Sendable () async -> Void)? = nil,
         previewer: VoicePreviewing? = nil,
-        cdnBaseURL: URL = URL(string: "https://cdn.parsling.com")!,
+        cdnBaseURL: URL = ContentCdn.defaultBaseURL,
         reminders: ReminderService? = nil,
         flushQueue: (@Sendable (String) async -> Void)? = nil
     ) -> AppEnvironment {

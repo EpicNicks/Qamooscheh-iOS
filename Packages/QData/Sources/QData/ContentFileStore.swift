@@ -8,6 +8,14 @@ public protocol ContentFileStore: Sendable {
     func read(_ key: String) throws -> Data?
     func write(_ data: Data, to key: String) throws
     func remove(_ key: String) throws
+    /// Whether `key` is in the store, without reading it.
+    func exists(_ key: String) -> Bool
+}
+
+public extension ContentFileStore {
+    func exists(_ key: String) -> Bool {
+        (try? read(key)) != nil
+    }
 }
 
 public struct InvalidStoreKeyError: Error, Equatable, Sendable {
@@ -19,9 +27,15 @@ public struct InvalidStoreKeyError: Error, Equatable, Sendable {
 }
 
 public enum ContentStoreKeys {
-    /// Marker written only after every file of a version has verified.
+    /// Marker written only after a version's base (manifest, indexes, every unit JSON) has verified: the version can
+    /// be opened offline. Lessons outside the downloaded selection still come from the CDN.
     public static func completeMarker(courseCode: String, version: Int) -> String {
         "course/\(courseCode)/v\(version)/.complete"
+    }
+
+    /// The last `DownloadSelection` fully downloaded for a version.
+    public static func selectionMarker(courseCode: String, version: Int) -> String {
+        "course/\(courseCode)/v\(version)/.selection"
     }
 
     public static func isComplete(_ store: ContentFileStore, courseCode: String, version: Int, manifestSha256: String) -> Bool {
@@ -73,6 +87,11 @@ public struct FileContentStore: ContentFileStore {
     public func remove(_ key: String) throws {
         let url = try fileURL(key)
         if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+    }
+
+    public func exists(_ key: String) -> Bool {
+        guard let url = try? fileURL(key) else { return false }
+        return FileManager.default.fileExists(atPath: url.path)
     }
 }
 

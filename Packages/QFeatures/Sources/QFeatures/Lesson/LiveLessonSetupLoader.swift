@@ -37,6 +37,14 @@ extension LessonLoadError: LocalizedError {
 /// Android NEEDS_COURSE_UPDATE.
 public let needsCourseUpdateMessage = "This opens once your course update has downloaded."
 
+/// What the loader is about to read, so a course downloaded in part can fetch it first.
+public enum LessonContentNeed: Sendable {
+    /// These skills (a ref with no unit: wherever the version has it).
+    case skills([SkillRef])
+    /// The theme lessons (a Repack or Deep Dive).
+    case themeLessons
+}
+
 /// Course files the loader reads, as closures so tests need no disk.
 public struct LessonContentSource: Sendable {
     public var skill: @Sendable (_ course: CourseRef, _ unitKey: String, _ skillKey: String) throws -> SkillArtifact?
@@ -48,6 +56,8 @@ public struct LessonContentSource: Sendable {
     public var newestDownloaded: @Sendable (_ code: String, _ below: Int) -> CourseRef?
     /// The unit a lesson sits on in that version, searching every unit (Android CourseContentReader.findSkill); nil if none.
     public var findSkill: @Sendable (_ course: CourseRef, _ skillKey: String) throws -> String?
+    /// Fetches what a read will need when it isn't on the device (online); a no-op for a store on disk only.
+    public var prepare: @Sendable (_ course: CourseRef, _ need: LessonContentNeed) async -> Void
 
     public init(
         skill: @escaping @Sendable (CourseRef, String, String) throws -> SkillArtifact?,
@@ -55,8 +65,10 @@ public struct LessonContentSource: Sendable {
         themes: @escaping @Sendable (CourseRef) throws -> ThemeLibraryData?,
         isDownloaded: @escaping @Sendable (CourseRef) -> Bool = { _ in true },
         newestDownloaded: @escaping @Sendable (String, Int) -> CourseRef? = { _, _ in nil },
-        findSkill: @escaping @Sendable (CourseRef, String) throws -> String? = { _, _ in nil }
+        findSkill: @escaping @Sendable (CourseRef, String) throws -> String? = { _, _ in nil },
+        prepare: @escaping @Sendable (CourseRef, LessonContentNeed) async -> Void = { _, _ in }
     ) {
+        self.prepare = prepare
         self.skill = skill
         self.skillAtPath = skillAtPath
         self.themes = themes
@@ -73,12 +85,14 @@ public struct LessonContentSource: Sendable {
             isDownloaded: { course in reader.isDownloaded(course) },
             newestDownloaded: { code, version in reader.newestDownloaded(code: code, below: version) },
             findSkill: { course, skillKey in
-                guard let units = try reader.pathUnits(course) else { return nil }
-                for unit in units {
-                    let keys = unit.standardPositions.flatMap { $0.skills.map { $0.skillKey } } + unit.otherSkills.map { $0.skillKey }
-                    if keys.contains(skillKey) { return unit.unitKey }
+                // From the unit files alone, which are always on the device; the skill files may not be.
+                try reader.unitKey(course, containing: skillKey)
+            },
+            prepare: { course, need in
+                switch need {
+                case .skills(let refs): await reader.prefetchSkills(course, skills: refs)
+                case .themeLessons: await reader.prefetchThemeLessons(course)
                 }
-                return nil
             }
         )
     }
@@ -177,7 +191,8 @@ public struct LiveLessonSetupLoader: LessonSetupLoading {
         let cardStore = CardStateStore(store: files)
         let checkpoints = CheckpointRepository(client: client)
         let lessons = LessonRepository(client: client)
-        let reader = CourseContentReader(store: files)
+        // Lessons outside the downloaded part of the course are read from the CDN when online.
+        let reader = CourseContentReader(store: RemoteContentStore(disk: files, cdnBaseURL: ContentCdn.defaultBaseURL))
         let completed = CompletedLessonsStore(store: files)
         return LiveLessonSetupLoader(
             course: pinnedCourse,
@@ -212,6 +227,7 @@ public struct LiveLessonSetupLoader: LessonSetupLoading {
         let onDisk = content.contentCourse(pin)
         var tapped: SkillArtifact?
         if let unitKey = route.unitKey {
+            await content.prepare(onDisk, .skills([SkillRef(unitKey: unitKey, skillKey: route.skillKey)]))
             tapped = try content.skill(onDisk, unitKey, route.skillKey)
             if let skill = tapped {
                 switch skill.category {
@@ -303,6 +319,9 @@ public struct LiveLessonSetupLoader: LessonSetupLoading {
             refs = try playable(refs, in: found, route: route)
             if refs.isEmpty { throw LessonLoadError.needsCourseUpdate }
         }
+        await content.prepare(found, .skills(refs.map { ref in
+            SkillRef(unitKey: ref.unitKey ?? (ref.skillKey == route.skillKey ? route.unitKey : nil), skillKey: ref.skillKey)
+        }))
         var skills: [(ref: SkillRef, skill: SkillArtifact)] = []
         var counts: [String: Int] = [:]
         for ref in refs {
@@ -363,7 +382,9 @@ public struct LiveLessonSetupLoader: LessonSetupLoading {
 
     /// The unit `skillKey` sits on in `found`: `preferred` when the lesson is there, else wherever the version has it.
     private func unit(of skillKey: String, preferring preferred: String?, in found: CourseRef) throws -> String? {
-        if let preferred = preferred, try content.skill(found, preferred, skillKey) != nil { return preferred }
+        if let preferred = preferred, try content.findSkill(found, skillKey) == preferred || content.skill(found, preferred, skillKey) != nil {
+            return preferred
+        }
         return try content.findSkill(found, skillKey)
     }
 
@@ -380,6 +401,7 @@ public struct LiveLessonSetupLoader: LessonSetupLoading {
         }
         var skills: [(ref: SkillRef, skill: SkillArtifact)] = []
         var seen = Set<String>()
+        await content.prepare(found, .skills(response.skills.map { SkillRef(unitKey: $0.unitKey, skillKey: $0.skillKey) }))
         for entry in response.skills where seen.insert(entry.unitKey + "/" + entry.skillKey).inserted {
             guard let skill = try content.skill(found, entry.unitKey, entry.skillKey) else { throw LessonLoadError.contentMissing }
             skills.append((ref: SkillRef(unitKey: entry.unitKey, skillKey: entry.skillKey), skill: skill))
@@ -422,6 +444,7 @@ public struct LiveLessonSetupLoader: LessonSetupLoading {
         // The server picked ordinals against its course version; against another version they could play the wrong exercises.
         if let pickedVersion, pickedVersion != found.version { throw LessonLoadError.courseVersionMismatch }
         let held = await cardsForUser()
+        await content.prepare(found, .skills(refs.map { SkillRef(unitKey: $0.unitKey, skillKey: $0.skillKey) }))
         let built = try exerciseInstances(refs, found: found, held: held)
         if built.instances.isEmpty { return nil }
         return LessonSetup(courseCode: found.code, courseVersion: found.version, instances: built.instances, exerciseCountBySkill: built.counts)
@@ -463,7 +486,9 @@ public struct LiveLessonSetupLoader: LessonSetupLoading {
         // The server picked ordinals against its course version; against another version they could play the wrong exercises.
         if response.courseVersion != found.version { throw LessonLoadError.courseVersionMismatch }
         let words = response.words.filter { !$0.exercises.isEmpty }
-        let built = try exerciseInstances(words.flatMap { $0.exercises }, found: found, held: held)
+        let picked = words.flatMap { $0.exercises }
+        await content.prepare(found, .skills(picked.map { SkillRef(unitKey: $0.unitKey, skillKey: $0.skillKey) }))
+        let built = try exerciseInstances(picked, found: found, held: held)
         return RoughSpotPlay(instances: built.instances, counts: built.counts, tags: words.map { $0.tag })
     }
 
@@ -535,6 +560,7 @@ public struct LiveLessonSetupLoader: LessonSetupLoading {
             let held = await cardsForUser()
             return RemixPick(found: found, picked: [], counts: [:], held: held)
         }
+        await content.prepare(found, .themeLessons)
         guard let library = try content.themes(found) else { throw LessonLoadError.contentMissing }
         let source = route.deepDiveLessonKey
         let themeIds = source.map { key in rootThemesForLesson(library.index, lessonKey: key).map { $0.id } } ?? (route.remixThemeIds ?? [])

@@ -112,7 +112,7 @@ public struct IneligibleUpdateError: Error, Equatable, Sendable {
 /// Downloads a newer course version, then rolls the pin forward.
 ///
 /// Atomic by construction: the new version lives under its own `course/<code>/v<N>/`
-/// tree and is marked complete only after every file verified, and the pin
+/// tree and is marked complete only after its base verified, and the pin
 /// (`commit`) moves only after that. A hash mismatch, an interrupted download or a
 /// cancellation throws before `commit` runs, so the old version stays pinned,
 /// complete and usable. The old version is never touched.
@@ -123,17 +123,20 @@ public struct ContentUpdater: Sendable {
         self.downloader = downloader
     }
 
-    /// `commit` receives the new version and performs the server roll-forward.
+    /// `commit` receives the new version and performs the server roll-forward. `selection` is what of the new version
+    /// must be on the device first (by default its base; the saved choice's part follows once the learner's position
+    /// in it is known).
     public func accept(
         courseCode: String,
         offer: ContentUpdateOffer,
+        selection: DownloadSelection = .base,
         onProgress: @escaping @Sendable (DownloadProgress) -> Void = { _ in },
         commit: @Sendable (Int) async throws -> Void
     ) async throws {
         guard offer.canUpdate else { throw IneligibleUpdateError() }
         try await downloader.download(
             courseCode: courseCode, version: offer.version,
-            manifestSha256: offer.manifestSha256, onProgress: onProgress)
+            manifestSha256: offer.manifestSha256, selection: selection, onProgress: onProgress)
         try Task.checkCancellation()
         try await commit(offer.version)
     }
