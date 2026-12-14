@@ -34,8 +34,13 @@ public struct LessonRoute: Identifiable, Equatable, Sendable {
     public var origin: LessonOrigin
     /// A remix that opens with the learner's rough spots (the server's words they keep missing); alone, or ahead of the picked topics.
     public var includeRoughSpots: Bool
+    /// A stowed lesson tried again: planned by name (GET /v1/sessions/for-lesson, Android's DeepDiveRoute), not from the cursor.
+    public var stowedRetry: Bool
+    /// A practice route to a fork alternate passed over when its sibling moved the cursor on (Android PracticeRoute
+    /// `first`): a first attempt, played whole and submitted unless this device has it completed since.
+    public var firstAttempt: Bool
 
-    public init(id: UUID = UUID(), unitKey: String? = nil, skillKey: String, practice: Bool = false, checkpointSummary: String? = nil, checkpoint: Bool = false, remixThemeIds: [String]? = nil, exerciseRefs: [StarredPracticeExercise]? = nil, exerciseCourseVersion: Int? = nil, deepDiveLessonKey: String? = nil, remixContents: RemixContents? = nil, hardcore: Bool = false, includeRoughSpots: Bool = false, origin: LessonOrigin = .path) {
+    public init(id: UUID = UUID(), unitKey: String? = nil, skillKey: String, practice: Bool = false, checkpointSummary: String? = nil, checkpoint: Bool = false, remixThemeIds: [String]? = nil, exerciseRefs: [StarredPracticeExercise]? = nil, exerciseCourseVersion: Int? = nil, deepDiveLessonKey: String? = nil, remixContents: RemixContents? = nil, hardcore: Bool = false, includeRoughSpots: Bool = false, origin: LessonOrigin = .path, stowedRetry: Bool = false, firstAttempt: Bool = false) {
         self.id = id
         self.unitKey = unitKey
         self.skillKey = skillKey
@@ -50,6 +55,8 @@ public struct LessonRoute: Identifiable, Equatable, Sendable {
         self.hardcore = hardcore
         self.includeRoughSpots = includeRoughSpots
         self.origin = origin
+        self.stowedRetry = stowedRetry
+        self.firstAttempt = firstAttempt
     }
 
     /// This route launched from `origin`.
@@ -146,7 +153,7 @@ public struct RemixClozePool: Equatable, Sendable {
     }
 }
 
-/// PLACEHOLDER until the path screen host reads course content from disk: every lesson fails to start, visibly, rather than playing fake content.
+/// A loader that opens nothing: every lesson fails to start, visibly. Tests only; the app uses `LiveLessonSetupLoader`.
 public struct UnwiredLessonSetupLoader: LessonSetupLoading {
     public struct NotWired: Error, Equatable {}
 
@@ -239,7 +246,7 @@ public struct LessonEnvironment {
         baseURL: URL,
         clientHeader: String,
         store: SessionStore,
-        loader: LessonSetupLoading = UnwiredLessonSetupLoader(),
+        loader: LessonSetupLoading,
         onFeedback: @escaping (FeedbackEvent) -> Void = { _ in },
         effects: FeedbackEffects? = .shared,
         onCheckpointSubmitted: @escaping @Sendable (CheckpointSubmitResponse) async -> Void = { _ in }
@@ -298,9 +305,9 @@ public struct LessonEnvironment {
         )
     }
 
-    /// The setup with the exercises this build can't play dealt with. A lesson, story or checkpoint is submitted with an answer for every exercise, so one holding such an exercise is declined (`LessonLoadError.unplayable`); a remix or saved-words practice just leaves it out.
+    /// The setup with the exercises this build can't play dealt with. A lesson, story or checkpoint is submitted with an answer for every exercise, so one holding such an exercise is declined (`LessonLoadError.unplayable`); a remix, saved-words practice or a practice replay (nothing submitted) just leaves it out (Android: only submitted modes decline).
     static func screened(_ setup: LessonSetup, route: LessonRoute) throws -> LessonSetup {
-        let submitted = !route.isRemix && route.exerciseRefs == nil
+        let submitted = !route.isRemix && route.exerciseRefs == nil && !setup.practice
         switch screenUnplayable(setup.instances, submitted: submitted, exercise: { $0.exercise }) {
         case .decline:
             throw LessonLoadError.unplayable
@@ -316,10 +323,11 @@ public struct LessonEnvironment {
         // The queue is per user: with nobody signed in the lesson must not start, because its answers would have nowhere to be saved.
         guard let id = await userId(), !id.isEmpty else { throw LessonEnvironmentError.signedOut }
         guard var setup = try await loader.setup(for: route) else { return nil }
+        // A passed-over fork alternate's first attempt is graded; the loader decides (it knows the completed lessons).
+        if route.practice && !route.firstAttempt { setup.practice = true }
         setup = try Self.screened(setup, route: route)
         // A checkpoint with nothing left to test is still submitted, to move the learner on.
         if setup.instances.isEmpty && setup.checkpoint?.requiresTest != false { return nil }
-        if route.practice { setup.practice = true }
         if route.checkpointSummary != nil { setup.checkpointSummary = route.checkpointSummary }
         let prefs = prefsStore.current(userId: id)
         let server = await loader.serverPrefs()

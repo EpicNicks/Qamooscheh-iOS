@@ -74,6 +74,9 @@ public enum LessonScreenLogic {
         if let known = error as? LessonEnvironmentError, known == .signedOut {
             return "You're signed out. Sign in again to start this lesson."
         }
+        if let load = error as? LessonLoadError, let message = load.errorDescription {
+            return message
+        }
         if error is UnwiredLessonSetupLoader.NotWired {
             return "This lesson isn't available in this version of the app yet."
         }

@@ -36,6 +36,11 @@ public struct CourseContentReader: Sendable {
         ContentStoreKeys.isComplete(store, courseCode: course.code, version: course.version, manifestSha256: course.manifestSha256)
     }
 
+    /// The newest complete version of `code` below `version` on this device, or nil.
+    public func newestDownloaded(code: String, below version: Int) -> CourseRef? {
+        DownloadedCourses.newest(code: code, below: version, store: store)
+    }
+
     private func decode<T: Decodable>(_ type: T.Type, course: CourseRef, path: String) throws -> T? {
         guard let key = Self.key(course: course, path: path), let data = try store.read(key) else { return nil }
         return try QJSON.makeDecoder().decode(T.self, from: data)

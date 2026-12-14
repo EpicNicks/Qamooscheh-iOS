@@ -127,11 +127,14 @@ public struct SkillActions: Equatable, Sendable {
     }
 }
 
-public func skillActions(_ skill: PathSkill, nextSkipTarget: PositionKey?, stowableLessonKeys: Set<String> = []) -> SkillActions {
+/// `siblings`: every alternate at the skill's position (`pathSiblings`), so a passed-over fork alternate reads "Start".
+public func skillActions(_ skill: PathSkill, nextSkipTarget: PositionKey?, stowableLessonKeys: Set<String> = [], siblings: [PathSkill] = []) -> SkillActions {
     let current = skill.status == .current
+    // A passed-over alternate was never completed, so it's a first attempt, not practice (Android skillActions).
+    let passedOver = isPassedOverAlternate(skill, siblings: siblings)
     return SkillActions(
         // A stowed lesson is behind the cursor but not passed: retrying it counts, practising it would not.
-        primaryLabel: skill.stowed ? "Retry lesson" : (current ? "Start lesson" : "Practice"),
+        primaryLabel: skill.stowed ? "Retry lesson" : (current || passedOver ? "Start lesson" : "Practice"),
         startsLesson: current,
         skipTarget: current ? nextSkipTarget : nil,
         stowOffered: stowableLessonKeys.contains(skill.skillKey) && !skill.stowed

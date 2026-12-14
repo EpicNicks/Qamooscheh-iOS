@@ -221,9 +221,9 @@ private struct PathGroupSheetHost: View {
         let stowable = Set(state.stowableLessonKeys)
         SkillGroupSheetView(
             skills: skills,
-            actions: { lessonPopoverActions($0, nextSkipTarget: nextSkip, themeIndex: themeIndex, stowableLessonKeys: stowable) },
+            actions: { lessonPopoverActions($0, nextSkipTarget: nextSkip, themeIndex: themeIndex, stowableLessonKeys: stowable, siblings: pathSiblings(of: $0, in: state.units)) },
             palette: palette,
-            onPrimary: { navigator.performPrimary($0) },
+            onPrimary: { navigator.performPrimary($0, siblings: pathSiblings(of: $0, in: state.units)) },
             onDeepDive: { deepDiveKey = $0.skillKey },
             onSkip: { _, target in navigator.checkpoint(target) },
             onReviewVocabulary: { navigator.reviewVocabulary($0) },
@@ -419,7 +419,8 @@ private struct PathReadyView: View {
             skill,
             nextSkipTarget: state.nextSkipTarget,
             themeIndex: themeIndex,
-            stowableLessonKeys: Set(state.stowableLessonKeys)
+            stowableLessonKeys: Set(state.stowableLessonKeys),
+            siblings: pathSiblings(of: skill, in: state.units)
         )
         var deepDive: (() -> Void)?
         if actions.hasDeepDive {
@@ -449,7 +450,7 @@ private struct PathReadyView: View {
                 palette: palette,
                 onPrimary: {
                     onClosePopover()
-                    navigator.performPrimary(skill)
+                    navigator.performPrimary(skill, siblings: pathSiblings(of: skill, in: state.units))
                 },
                 onDeepDive: deepDive,
                 onSkip: skip,

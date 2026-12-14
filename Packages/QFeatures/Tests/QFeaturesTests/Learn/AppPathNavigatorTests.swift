@@ -67,6 +67,14 @@ final class AppPathNavigatorTests: XCTestCase {
         XCTAssertEqual(
             Opened(AppPathNavigator.retryStowed(skill("s1", stowed: true))),
             .lesson(unitKey: "u1", skillKey: "s1", practice: false, checkpoint: false, deepDive: nil))
+        if case .lesson(let route) = AppPathNavigator.retryStowed(skill("s1", stowed: true)) {
+            XCTAssertTrue(route.stowedRetry)
+        } else {
+            XCTFail("a stowed retry opens a lesson")
+        }
+        if case .lesson(let route) = AppPathNavigator.start(skill("s1")) {
+            XCTAssertFalse(route.stowedRetry)
+        }
     }
 
     func testCheckpointNamesTheTargetPosition() {
@@ -121,6 +129,19 @@ final class AppPathNavigatorTests: XCTestCase {
                 .lesson(unitKey: "u1", skillKey: "s3", practice: false, checkpoint: false, deepDive: nil),
                 .lesson(unitKey: "u1", skillKey: "s2", practice: true, checkpoint: false, deepDive: nil),
             ])
+    }
+
+    func testAPassedOverAlternateOpensAFirstAttemptPracticeRoute() {
+        var opened: [PathDestination] = []
+        let navigator = AppPathNavigator(open: { opened.append($0) })
+        navigator.firstAttempt(skill("s4", unit: "u3"))
+        guard case .lesson(let route)? = opened.first else { return XCTFail("expected a lesson") }
+        XCTAssertEqual(route.unitKey, "u3")
+        XCTAssertEqual(route.skillKey, "s4")
+        XCTAssertTrue(route.practice)
+        XCTAssertTrue(route.firstAttempt)
+        guard case .lesson(let plain) = AppPathNavigator.practice(skill("s4")) else { return XCTFail("expected a lesson") }
+        XCTAssertFalse(plain.firstAttempt)
     }
 
     func testSkillVocabularyRouteTitle() {
