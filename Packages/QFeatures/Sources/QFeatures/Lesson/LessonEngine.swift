@@ -26,12 +26,15 @@ public struct ExerciseInstance: Codable, Equatable, Sendable {
     public var renderType: ExerciseType
     public var attempt: Int
     public var plays: Int
+    /// The listening ready screen's button was pressed (features.yaml listening-ready-screen, Android#171). Saved with
+    /// the draft, so a lesson restored mid-question doesn't ask for it again; a retry clears it.
+    public var listenStarted: Bool
     /// The word this exercise practises in saved-words practice (for a saved verb, the form it uses), highlighted where it's written.
     public var focusTag: String?
     /// Its lesson's new words (`SkillArtifact.newLexemes`): highlighted, and free to reveal even with hints off.
     public var newLexemes: [String]
 
-    public init(key: String, unitKey: String?, skillKey: String, ordinal: Int, exercise: ExerciseArtifact, renderType: ExerciseType, attempt: Int = 0, plays: Int = 0, focusTag: String? = nil, newLexemes: [String] = []) {
+    public init(key: String, unitKey: String?, skillKey: String, ordinal: Int, exercise: ExerciseArtifact, renderType: ExerciseType, attempt: Int = 0, plays: Int = 0, listenStarted: Bool = false, focusTag: String? = nil, newLexemes: [String] = []) {
         self.key = key
         self.unitKey = unitKey
         self.skillKey = skillKey
@@ -40,6 +43,7 @@ public struct ExerciseInstance: Codable, Equatable, Sendable {
         self.renderType = renderType
         self.attempt = attempt
         self.plays = plays
+        self.listenStarted = listenStarted
         self.focusTag = focusTag
         self.newLexemes = newLexemes
     }
@@ -55,12 +59,15 @@ public struct ExerciseInstance: Codable, Equatable, Sendable {
         self.renderType = try c.decode(ExerciseType.self, forKey: .renderType)
         self.attempt = try c.decode(Int.self, forKey: .attempt)
         self.plays = try c.decodeIfPresent(Int.self, forKey: .plays) ?? 0
+        self.listenStarted = try c.decodeIfPresent(Bool.self, forKey: .listenStarted) ?? false
         self.focusTag = try c.decodeIfPresent(String.self, forKey: .focusTag)
         self.newLexemes = try c.decodeIfPresent([String].self, forKey: .newLexemes) ?? []
     }
 
     public var listening: Bool { return renderType == .listenType }
     public var playsLeft: Int { return Listening.playsLeft(plays) }
+    /// A listening exercise still on its ready screen: not pressed, nothing played.
+    public var awaitingFirstPlay: Bool { return listening && !listenStarted && plays == 0 }
 }
 
 public struct RecordedItem: Codable, Equatable, Sendable {
@@ -151,6 +158,14 @@ public struct LessonState: Codable, Equatable, Sendable {
         return next
     }
 
+    /// The current listening exercise, if it is `key`, with its ready button pressed; otherwise the same state.
+    public func withListenStarted(key: String) -> LessonState {
+        guard let current = current, current.key == key, current.listening else { return self }
+        var next = self
+        next.queue[0].listenStarted = true
+        return next
+    }
+
     /// Records an answer to the current exercise. A wrong answer is recorded too (the server's FSRS needs it) and, unless it was the last attempt, comes back `retryDepth` exercises later. An unchecked (pending) answer moves on without a retry: the server decides. Returns nil when the queue is empty.
     public func answer(_ feedback: AnswerFeedback, submittedText: String, usedHint: Bool = false, latencyMs: Int? = nil) -> AnswerOutcome? {
         guard let current = current else { return nil }
@@ -175,6 +190,7 @@ public struct LessonState: Codable, Equatable, Sendable {
             again.attempt = attempt
             // A retry is a fresh listen: three plays again, priced from its own attempt.
             again.plays = 0
+            again.listenStarted = false
             rest.insert(again, at: min(retryDepth, rest.count))
         }
         let priced = current.listening ? Listening.pricedAttempt(attempt: attempt, plays: current.plays) : attempt
@@ -330,6 +346,11 @@ public struct LessonEngine {
     /// One more finished play of the current listening exercise, if `key` is still the one on screen.
     public mutating func recordPlay(key: String) {
         state = state.withPlay(key: key)
+    }
+
+    /// Presses the current listening exercise's ready button, if `key` is still the one on screen.
+    public mutating func startListening(key: String) {
+        state = state.withListenStarted(key: key)
     }
 
     /// A story or saved-words round is read once through: a missed exercise is not asked again.

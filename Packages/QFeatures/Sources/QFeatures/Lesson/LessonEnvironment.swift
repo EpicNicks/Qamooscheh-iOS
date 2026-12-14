@@ -181,6 +181,8 @@ public struct LessonEnvironment {
     public var gradingOnDevice: Bool
     /// Plays the lessons' recordings; nil leaves their play buttons doing nothing. There is no text-to-speech.
     public var recordings: RecordingPlaying?
+    /// Reads the media volume for the low-volume warning; nil never warns.
+    public var mediaVolume: MediaVolumeReading?
     public var courseHints: [String: WordHint]
     public var onFeedback: (FeedbackEvent) -> Void
     /// Sounds and haptics for feedback events; nil plays none.
@@ -204,6 +206,7 @@ public struct LessonEnvironment {
         grader: Grader? = PlaceholderGraderSource.grader,
         gradingOnDevice: Bool = PlaceholderGraderSource.gradingOnDevice,
         recordings: RecordingPlaying? = nil,
+        mediaVolume: MediaVolumeReading? = nil,
         courseHints: [String: WordHint] = emptyHintMap,
         onFeedback: @escaping (FeedbackEvent) -> Void = { _ in },
         effects: FeedbackEffects? = nil,
@@ -224,6 +227,7 @@ public struct LessonEnvironment {
         self.grader = grader
         self.gradingOnDevice = gradingOnDevice
         self.recordings = recordings
+        self.mediaVolume = mediaVolume
         self.courseHints = courseHints
         self.onFeedback = onFeedback
         self.effects = effects
@@ -285,6 +289,7 @@ public struct LessonEnvironment {
             },
             draftDirectory: support.appendingPathComponent("lesson-drafts", isDirectory: true),
             recordings: recordingPlayer,
+            mediaVolume: SystemMediaVolumeSource.live,
             onFeedback: onFeedback,
             effects: effects,
             sendReport: { request in _ = try await reports.submit(request) },
@@ -364,6 +369,7 @@ public struct LessonEnvironment {
             effects: effects,
             sendReport: sendReport,
             recordings: recordings,
+            mediaVolume: mediaVolume,
             audio: audio,
             submitCheckpoint: checkpointSend,
             onRejectionShown: { ids in Task { await dismiss(id, ids) } },
