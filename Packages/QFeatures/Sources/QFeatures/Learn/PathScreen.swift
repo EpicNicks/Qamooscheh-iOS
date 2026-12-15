@@ -617,6 +617,8 @@ public struct PathScreen: View {
         content
             .modifier(JourneyPlayback(
                 model: model, reveal: revealModel, animator: journeyAnimator ?? RoadJourneyAnimator(model: revealModel)))
+            // The road's parsley is drawn by Rive here; previews, showcases and tests keep StaticParsleyArt.
+            .riveParsleyArt()
     }
 
     @ViewBuilder

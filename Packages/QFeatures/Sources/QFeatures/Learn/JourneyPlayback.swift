@@ -6,36 +6,12 @@ import QDomain
 // The art does the animating; this only says which parsley is still waiting or playing. The look is not yet checked on a
 // device (CI and unit tests only); the sequencing below is what the tests pin.
 
-/// The legacy draw values the current road still reads (v4 moves the road onto the poses below and drops this).
-public struct JourneyReveal: Equatable, Sendable {
-    /// 0 = hidden, 1 = fully drawn. An edge that is absent is fully drawn.
-    public var edgeProgress: [JourneyEdge: Double] = [:]
-    /// 0...1 per skill key; absent = at rest.
-    public var pulse: [String: Double] = [:]
-
-    public init(edgeProgress: [JourneyEdge: Double] = [:], pulse: [String: Double] = [:]) {
-        self.edgeProgress = edgeProgress
-        self.pulse = pulse
-    }
-
-    public static let none = JourneyReveal()
-}
-
-private struct JourneyRevealKey: EnvironmentKey {
-    static let defaultValue = JourneyReveal.none
-}
-
 /// The poses the road is drawn with while a transition plays; nil when none is (Android `LocalJourneyAnimator`).
 private struct JourneyPosesKey: EnvironmentKey {
     static let defaultValue: JourneyRevealModel? = nil
 }
 
 extension EnvironmentValues {
-    var journeyReveal: JourneyReveal {
-        get { self[JourneyRevealKey.self] }
-        set { self[JourneyRevealKey.self] = newValue }
-    }
-
     var journeyPoses: JourneyRevealModel? {
         get { self[JourneyPosesKey.self] }
         set { self[JourneyPosesKey.self] = newValue }
@@ -116,15 +92,6 @@ public final class JourneyRevealModel: ObservableObject {
         if phases.contains(.playing) { return .growing }
         return grown ? .grown : .idle
     }
-
-    /// The phases as the current road's draw values: a waiting edge hidden, a growing one drawn (the change animates
-    /// over the vine's time), an opening leaf pulsing. Only while SkillRoad still reads them; v4 removes this.
-    var reveal: JourneyReveal {
-        var result = JourneyReveal()
-        for (edge, phase) in edgePhase { result.edgeProgress[edge] = phase == .waiting ? 0 : 1 }
-        for (key, phase) in unlockPhase where phase == .playing { result.pulse[key] = 1 }
-        return result
-    }
 }
 
 /// Holds the new vines and leaves back and releases them in order, for as long as each takes, sleeping through `sleep`.
@@ -150,9 +117,7 @@ public final class RoadJourneyAnimator: JourneyAnimator {
     public func drawEdges(_ edges: [JourneyEdge], storyKeys: [String]) async {
         if edges.isEmpty && storyKeys.isEmpty { return }
         if Task.isCancelled { return }
-        withAnimation(.easeInOut(duration: Double(Self.vineNanos) / 1_000_000_000)) {
-            model.setVines(edges, storyKeys: storyKeys, .playing)
-        }
+        model.setVines(edges, storyKeys: storyKeys, .playing)
         await sleep(Self.vineNanos)
         if Task.isCancelled { return }
         model.setVines(edges, storyKeys: storyKeys, nil)
@@ -162,9 +127,7 @@ public final class RoadJourneyAnimator: JourneyAnimator {
     public func playUnlock(_ skillKeys: [String]) async {
         if skillKeys.isEmpty { return }
         if Task.isCancelled { return }
-        withAnimation(.easeInOut(duration: Double(Self.leafNanos) / 1_000_000_000)) {
-            model.setLeaves(skillKeys, .playing)
-        }
+        model.setLeaves(skillKeys, .playing)
         await sleep(Self.leafNanos)
         if Task.isCancelled { return }
         model.setLeaves(skillKeys, nil)
@@ -187,24 +150,6 @@ public final class RoadJourneyAnimator: JourneyAnimator {
     }
 }
 
-extension UnitRoad {
-    /// How much of `edge` to draw: the least progress among the transition edges it stands for (all of
-    /// them while forks are collapsed into one group node), or 1 when none is playing.
-    func journeyProgress(_ edge: RoadEdgeGeometry, reveal: JourneyReveal) -> Double {
-        if reveal.edgeProgress.isEmpty { return 1 }
-        let from = positions[edge.fromPositionIndex].skills
-        let to = positions[edge.toPositionIndex].skills
-        func keys(_ skills: [PathSkill], _ index: Int) -> Set<String> {
-            if collapseForks { return Set(skills.map { $0.skillKey }) }
-            return index < skills.count ? [skills[index].skillKey] : []
-        }
-        let fromKeys = keys(from, edge.fromSkillIndex)
-        let toKeys = keys(to, edge.toSkillIndex)
-        let matching = reveal.edgeProgress.filter { fromKeys.contains($0.key.from) && toKeys.contains($0.key.to) }
-        return matching.values.min() ?? 1
-    }
-}
-
 /// Plays the path's pending completion transition once on return to the Journey, then clears it.
 /// Under reduce-motion nothing is held or played and the end state simply shows.
 struct JourneyPlayback: ViewModifier {
@@ -217,7 +162,6 @@ struct JourneyPlayback: ViewModifier {
         // While the body is computed, ahead of the road inside it: a later hook would let a frame show the vines grown.
         reveal.holdOnce(model.transition, reduceMotion: reduceMotion)
         return content
-            .environment(\.journeyReveal, reveal.reveal)
             .environment(\.journeyPoses, reveal)
             .task(id: model.transition) {
                 // Clear only after it has played: clearing first would change the task id and cancel playback.

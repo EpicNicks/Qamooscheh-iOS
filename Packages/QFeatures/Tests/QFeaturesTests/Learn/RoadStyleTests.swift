@@ -113,12 +113,18 @@ final class RoadStyleTests: XCTestCase {
 
     func testCurrentNodeY() {
         let road = PathRoadFixtures.road(compact: true)
-        XCTAssertEqual(road.currentNodeY, 75 + 2 * 150)
+        XCTAssertEqual(road.currentNodeY, 90 + 2 * 180)
     }
 
     func testThemeLayoutSelection() {
-        XCTAssertEqual(PathTheme.standard.layoutFor(compact: true).rowHeight, 150)
-        XCTAssertEqual(PathTheme.standard.layoutFor(compact: false).rowHeight, 190)
+        XCTAssertEqual(PathTheme.standard.layoutFor(compact: true).rowHeight, 180)
+        XCTAssertEqual(PathTheme.standard.layoutFor(compact: false).rowHeight, 205)
+        // Node widths are twice the layout's half widths, side nodes twice the lane's.
+        for compact in [true, false] {
+            XCTAssertEqual(Double(PathTheme.standard.nodeSizeFor(compact: compact)), PathTheme.standard.layoutFor(compact: compact).nodeHalfWidth * 2)
+            XCTAssertEqual(Double(PathTheme.standard.sideNodeSizeFor(compact: compact)), PathTheme.standard.sideLaneFor(compact: compact).sideHalfWidth * 2)
+        }
+        XCTAssertEqual(skillNodeHeight(100), 120)
     }
 
     func testRoadMirroredX() {
