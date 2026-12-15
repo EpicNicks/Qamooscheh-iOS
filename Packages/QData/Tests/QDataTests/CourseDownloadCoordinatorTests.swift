@@ -5,7 +5,7 @@ import QNetwork
 @testable import QData
 
 /// Opens once; waiting on it can be cancelled.
-private final class Gate: @unchecked Sendable {
+private final class CoordinatorGate: @unchecked Sendable {
     private let lock = NSLock()
     private var opened = false
 
@@ -87,7 +87,7 @@ private func fails(_ error: Error) -> Step {
     { _, _ in throw error }
 }
 
-private func blocks(_ gate: Gate) -> Step {
+private func blocks(_ gate: CoordinatorGate) -> Step {
     { _, _ in try await gate.wait() }
 }
 
@@ -102,7 +102,7 @@ final class CourseDownloadCoordinatorTests: XCTestCase {
         network: Box<NetworkKind> = Box(.unmetered),
         clock: Box<TimeInterval> = Box(0),
         sleeps: Recorder<TimeInterval> = Recorder(),
-        sleepGate: Gate? = nil
+        sleepGate: CoordinatorGate? = nil
     ) -> CourseDownloadCoordinator {
         CourseDownloadCoordinator(
             runner: runner, jobs: jobs, choices: choices,
@@ -133,7 +133,7 @@ final class CourseDownloadCoordinatorTests: XCTestCase {
 
     @MainActor
     func testADownloadGoesQueuedDownloadingComplete() async {
-        let gate = Gate()
+        let gate = CoordinatorGate()
         let runner = FakeRunner([{ _, progress in
             progress(DownloadProgress(done: 0, discovered: 5))
             try await gate.wait()
@@ -179,7 +179,7 @@ final class CourseDownloadCoordinatorTests: XCTestCase {
 
     @MainActor
     func testANetworkErrorWaitsOutTheBackoffThenRetries() async {
-        let sleepGate = Gate()
+        let sleepGate = CoordinatorGate()
         let sleeps = Recorder<TimeInterval>()
         let runner = FakeRunner([fails(URLError(.networkConnectionLost))])
         let downloads = coordinator(runner, sleeps: sleeps, sleepGate: sleepGate)
@@ -238,7 +238,7 @@ final class CourseDownloadCoordinatorTests: XCTestCase {
 
     @MainActor
     func testTryNowStartsAWaitingDownloadWithoutItsDelay() async {
-        let sleepGate = Gate()
+        let sleepGate = CoordinatorGate()
         let runner = FakeRunner([fails(URLError(.timedOut))])
         let downloads = coordinator(runner, sleepGate: sleepGate)
         downloads.enqueue(course, kind: .first, currentUnitKey: nil)
@@ -286,7 +286,7 @@ final class CourseDownloadCoordinatorTests: XCTestCase {
 
     @MainActor
     func testTheSameDownloadCarriesOnAndANewPlanStartsOver() async {
-        let gate = Gate()
+        let gate = CoordinatorGate()
         let runner = FakeRunner([blocks(gate), blocks(gate)])
         let downloads = coordinator(runner)
         downloads.enqueue(course, kind: .first, currentUnitKey: "u1")
@@ -304,7 +304,7 @@ final class CourseDownloadCoordinatorTests: XCTestCase {
 
     @MainActor
     func testANewVersionReplacesTheCoursesOlderDownload() async {
-        let gate = Gate()
+        let gate = CoordinatorGate()
         let runner = FakeRunner([blocks(gate)])
         let jobs = InMemoryCourseDownloadJobStore()
         let downloads = coordinator(runner, jobs: jobs)
@@ -324,7 +324,7 @@ final class CourseDownloadCoordinatorTests: XCTestCase {
     @MainActor
     func testProgressIsShownAtMostOnceASecond() async {
         let clock = Box<TimeInterval>(0)
-        let gate = Gate()
+        let gate = CoordinatorGate()
         let runner = FakeRunner([{ _, progress in
             clock.value = 0
             progress(DownloadProgress(done: 1, discovered: 10))
@@ -355,7 +355,7 @@ final class CourseDownloadCoordinatorTests: XCTestCase {
 
     @MainActor
     func testACancelledDownloadStaysCancelledUntilTheNextLaunch() async {
-        let gate = Gate()
+        let gate = CoordinatorGate()
         let runner = FakeRunner([blocks(gate)])
         let jobs = InMemoryCourseDownloadJobStore()
         let downloads = coordinator(runner, jobs: jobs)
@@ -385,7 +385,7 @@ final class CourseDownloadCoordinatorTests: XCTestCase {
 
     @MainActor
     func testTheLearnerCanAskForACancelledDownloadAgain() async {
-        let gate = Gate()
+        let gate = CoordinatorGate()
         let runner = FakeRunner([blocks(gate)])
         let downloads = coordinator(runner)
         downloads.enqueue(course, kind: .first, currentUnitKey: nil)
