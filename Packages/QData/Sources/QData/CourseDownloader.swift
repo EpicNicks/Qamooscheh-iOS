@@ -138,6 +138,16 @@ public struct CourseDownloader: Sendable {
         return context.onDevice(voices: voices)
     }
 
+    /// For a version that may not be on the device yet: how many distinct recordings each of `units` plays in each
+    /// voice, and how many of those are missing from the store. Reads the units' lesson files from the store, else
+    /// from the CDN (not kept; the update downloads them anyway). Throws when a file can't be read.
+    public func recordingCounts(
+        courseCode: String, version: Int, manifest: CourseManifest, units: [String], voices: [String], courseHasVoices: Bool
+    ) async throws -> [UnitRecordingCount] {
+        let context = Context(downloader: self, courseCode: courseCode, version: version, manifest: manifest)
+        return try await context.recordingCounts(units: units, voices: voices, courseHasVoices: courseHasVoices)
+    }
+
     /// The version's audio.json from the store, or nil.
     public func storedAudioIndex(courseCode: String, version: Int, manifest: CourseManifest) -> AudioIndexArtifact? {
         guard let path = manifest.audioIndexPath else { return nil }
@@ -254,6 +264,22 @@ public struct CourseDownloader: Sendable {
                 }
             }
             return try uniquePaths(paths).map { try locate($0) }
+        }
+
+        func recordingCounts(units: [String], voices: [String], courseHasVoices: Bool) async throws -> [UnitRecordingCount] {
+            let lexemes = try await load(manifest.lexemeIndexPath, as: [String: LexemeAudio].self)
+            var result: [UnitRecordingCount] = []
+            for unit in manifest.units where units.contains(unit.id) {
+                var skills: [AudioSkill] = []
+                for path in try await skillPaths(unit) { skills.append(try await load(path, as: AudioSkill.self)) }
+                for voice in voices {
+                    let filter = VoiceFilter(voices: [voice], courseHasVoices: courseHasVoices)
+                    let paths = uniquePaths(skills.flatMap { $0.recordings(filter, lexemes: lexemes) })
+                    result.append(UnitRecordingCount(
+                        unitId: unit.id, voice: voice, total: paths.count, missing: paths.filter { !isStored($0) }.count))
+                }
+            }
+            return result
         }
 
         func onDevice(voices: [String]) -> OnDeviceContent {

@@ -40,6 +40,21 @@ public struct OnDeviceContent: Equatable, Sendable {
     public static let nothing = OnDeviceContent()
 }
 
+/// How many distinct recordings a unit's lessons play in one voice, and how many of them are not on the device.
+public struct UnitRecordingCount: Equatable, Sendable {
+    public var unitId: String
+    public var voice: String
+    public var total: Int
+    public var missing: Int
+
+    public init(unitId: String, voice: String, total: Int, missing: Int) {
+        self.unitId = unitId
+        self.voice = voice
+        self.total = total
+        self.missing = missing
+    }
+}
+
 /// The size beside each download choice (API_SPEC "Download sizes in the manifest"). Pure: never throws, and gives
 /// nil where a version has no sizes to go on.
 public enum DownloadSizes {
@@ -67,7 +82,7 @@ public enum DownloadSizes {
     /// nothing to go on.
     public static func audio(
         manifest: CourseManifest, voices: [AudioVoiceEntry], ticked: [String], scope: DownloadScope,
-        currentIndex: Int?, onDevice: OnDeviceContent = .nothing
+        currentIndex: Int?, onDevice: OnDeviceContent = .nothing, recordings: [UnitRecordingCount]? = nil
     ) -> DownloadSize? {
         let picked = unique(ticked)
         if picked.isEmpty { return DownloadSize(bytes: 0) }
@@ -93,13 +108,27 @@ public enum DownloadSizes {
         let units = indices.map { manifest.units[$0] }
         if units.allSatisfy({ $0.audioBytes != nil }) {
             var total: Int64 = 0
+            var approximate = false
+            let counts = Dictionary(
+                (recordings ?? []).map { ("\($0.unitId)\u{0}\($0.voice)", $0) }, uniquingKeysWith: { first, _ in first })
             for voice in picked {
                 let present = onDevice.unitAudio[voice] ?? []
                 for unit in units where !present.contains(unit.id) {
-                    total += unit.audioBytes?[voice] ?? 0
+                    let bytes = unit.audioBytes?[voice] ?? 0
+                    // Counted recordings: none missing is nothing to download; some missing is the unit's bytes
+                    // scaled by the missing share (the manifest has no per-recording sizes).
+                    if let count = counts["\(unit.id)\u{0}\(voice)"], count.total > 0 {
+                        if count.missing <= 0 { continue }
+                        if count.missing < count.total {
+                            approximate = true
+                            total += Int64((Double(bytes) * Double(count.missing) / Double(count.total)).rounded())
+                            continue
+                        }
+                    }
+                    total += bytes
                 }
             }
-            return DownloadSize(bytes: total)
+            return DownloadSize(bytes: total, approximate: approximate)
         }
         // No per-unit sizes: the window's share of each ticked voice.
         var total: Int64 = 0
