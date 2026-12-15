@@ -11,12 +11,13 @@ public protocol CourseDownloadRunning: Sendable {
     func size(_ job: CourseDownloadJob) async -> DownloadSize?
     /// Downloads the job's base and its plan. Resumable: files already on the device are kept.
     func run(_ job: CourseDownloadJob, onProgress: @escaping @Sendable (DownloadProgress) -> Void) async throws
-    /// The learner cancelled: transfers that go on without the run (a background session) stop too.
-    func cancelTransfers()
+    /// The learner cancelled `courseCode`: its transfers that go on without the run (a background session) stop too.
+    /// Other courses' transfers go on.
+    func cancelTransfers(courseCode: String)
 }
 
 extension CourseDownloadRunning {
-    public func cancelTransfers() {}
+    public func cancelTransfers(courseCode: String) {}
 }
 
 /// Runs jobs with a `CourseDownloader`, whose `ContentFetcher` decides how files are fetched.
@@ -42,8 +43,8 @@ public struct CourseDownloaderRunner: CourseDownloadRunning {
         return await sizer(job)
     }
 
-    public func cancelTransfers() {
-        downloader.cancelTransfers()
+    public func cancelTransfers(courseCode: String) {
+        downloader.cancelTransfers(courseCode: courseCode)
     }
 
     public func run(_ job: CourseDownloadJob, onProgress: @escaping @Sendable (DownloadProgress) -> Void) async throws {
@@ -187,8 +188,8 @@ public final class CourseDownloadCoordinator: ObservableObject {
         job.cancelled = true
         jobs.save(job)
         if let run = runs.removeValue(forKey: course.code) { run.task?.cancel() }
-        // The background session's transfers stop too; the kept job resumes them on the next launch.
-        runner.cancelTransfers()
+        // This course's transfers on the background session stop too; the kept job resumes them on the next launch.
+        runner.cancelTransfers(courseCode: course.code)
         publish(job, .cancelled)
     }
 
@@ -223,13 +224,24 @@ public final class CourseDownloadCoordinator: ObservableObject {
         }
     }
 
-    /// The network changed: jobs waiting for a connection start.
+    /// The network changed: jobs waiting for a connection start. A run under way that lost its connection shows as
+    /// waiting (offline) until it is back: a background session waits for the connection where Android's worker fails
+    /// and waits.
     public func networkChanged() {
+        let offline = network() == .offline
         for run in Array(runs.values) {
             if run.task == nil {
                 launch(run)
-            } else if !run.running && run.attempts > 0 {
-                publish(run.job, .waiting(offline: network() == .offline))
+            } else if run.running {
+                let status = statuses[run.job.courseCode]
+                if offline {
+                    publish(run.job, .waiting(offline: true))
+                } else if status?.state == .waiting(offline: true) {
+                    let progress = status?.progress ?? DownloadProgress(done: 0, discovered: 0)
+                    publish(run.job, .downloading(done: progress.done, total: progress.discovered))
+                }
+            } else if run.attempts > 0 {
+                publish(run.job, .waiting(offline: offline))
             }
         }
     }

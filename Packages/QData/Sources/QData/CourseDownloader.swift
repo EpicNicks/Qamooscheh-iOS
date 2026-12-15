@@ -90,9 +90,10 @@ public struct CourseDownloader: Sendable {
         self.retryDelay = retryDelay
     }
 
-    /// The learner cancelled: transfers still under way on `files` stop. Files already in are kept.
-    public func cancelTransfers() {
-        storeFiles?.cancelAll()
+    /// The learner cancelled `courseCode`: its transfers still under way on `files` stop; other courses' go on. Files
+    /// already in are kept.
+    public func cancelTransfers(courseCode: String) {
+        storeFiles?.cancel(courseCode: courseCode)
     }
 
     /// True when the version's base is on disk (the version can be opened offline).
@@ -328,7 +329,9 @@ public struct CourseDownloader: Sendable {
 
         func locate(_ path: String) throws -> Target {
             let url = try downloader.cdn.contentURL(courseCode: courseCode, version: version, relativePath: path)
-            return Target(key: try downloader.key(for: url, courseCode: courseCode, version: version), url: url)
+            return Target(
+                key: try downloader.key(for: url, courseCode: courseCode, version: version), url: url,
+                courseCode: courseCode, version: version)
         }
 
         func isStored(_ path: String) -> Bool {
@@ -491,6 +494,9 @@ public struct CourseDownloader: Sendable {
     fileprivate struct Target: Sendable {
         let key: String
         let url: URL
+        /// The course version it is fetched for, so a cancel stops only that course's transfers.
+        let courseCode: String
+        let version: Int
 
         /// `audio/<sha256>.<ext>` names its own hash.
         var expectedSha256: String? { contentAddressedSha256(key) }
@@ -585,7 +591,8 @@ public struct CourseDownloader: Sendable {
         var attempt = 1
         while true {
             do {
-                try await files.download(StoreFileRequest(key: target.key, url: target.url))
+                try await files.download(
+                    StoreFileRequest(key: target.key, url: target.url, courseCode: target.courseCode, version: target.version))
                 return
             } catch {
                 try Task.checkCancellation()

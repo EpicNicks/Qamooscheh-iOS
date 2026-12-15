@@ -56,6 +56,7 @@ private final class FakeRunner: CourseDownloadRunning, @unchecked Sendable {
     private var steps: [Step]
     private var ran: [CourseDownloadJob] = []
     let downloaded = Box(false)
+    let cancelledTransfers = Box<[String]>([])
 
     init(_ steps: [Step] = []) {
         self.steps = steps
@@ -70,6 +71,10 @@ private final class FakeRunner: CourseDownloadRunning, @unchecked Sendable {
     }
 
     func isDownloaded(_ job: CourseDownloadJob) async -> Bool { downloaded.value }
+
+    func cancelTransfers(courseCode: String) {
+        cancelledTransfers.value.append(courseCode)
+    }
 
     func size(_ job: CourseDownloadJob) async -> DownloadSize? { DownloadSize(bytes: 1_000, approximate: true) }
 
@@ -381,6 +386,43 @@ final class CourseDownloadCoordinatorTests: XCTestCase {
         XCTAssertEqual(runner.calls, 2)
         XCTAssertEqual(runner.jobs.last?.plan.currentUnitKey, "u1")
         XCTAssertEqual(jobs.jobs(), [])
+    }
+
+    @MainActor
+    func testCancelStopsOnlyThatCoursesTransfers() async {
+        let gate = CoordinatorGate()
+        let runner = FakeRunner([blocks(gate)])
+        let downloads = coordinator(runner)
+        downloads.enqueue(course, kind: .first, currentUnitKey: nil)
+        await waitUntil { runner.calls == 1 }
+        downloads.cancel(course)
+        XCTAssertEqual(runner.cancelledTransfers.value, ["fa"])
+    }
+
+    @MainActor
+    func testARunThatLosesItsConnectionShowsWaitingOfflineUntilItIsBack() async {
+        let gate = CoordinatorGate()
+        let runner = FakeRunner([{ _, onProgress in
+            onProgress(DownloadProgress(done: 2, discovered: 5))
+            try await gate.wait()
+        }])
+        let network = Box<NetworkKind>(.unmetered)
+        let downloads = coordinator(runner, network: network)
+        downloads.enqueue(course, kind: .first, currentUnitKey: nil)
+        await waitUntil { downloads.state(of: course) == .downloading(done: 2, total: 5) }
+
+        // A background session waits for the connection instead of failing.
+        network.value = .offline
+        downloads.networkChanged()
+        XCTAssertEqual(downloads.state(of: course), .waiting(offline: true))
+        XCTAssertEqual(runner.calls, 1)
+
+        network.value = .unmetered
+        downloads.networkChanged()
+        XCTAssertEqual(downloads.state(of: course), .downloading(done: 2, total: 5))
+        gate.open()
+        await waitUntil { downloads.state(of: course) == .complete }
+        XCTAssertEqual(runner.calls, 1)
     }
 
     @MainActor

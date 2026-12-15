@@ -67,8 +67,25 @@ final class BackgroundContentDownloadsTests: XCTestCase {
     private let url = URL(string: "https://cdn.test/course/fa/v3/units/u1.json")!
     private let key = "course/fa/v3/units/u1.json"
 
-    private func make(_ store: ContentFileStore, _ session: FakeTransferSession) -> BackgroundContentDownloads {
-        BackgroundContentDownloads(store: store, identifier: "test") { _ in session }
+    private func make(
+        _ store: ContentFileStore, _ session: FakeTransferSession, events: BackgroundSessionEvents = BackgroundSessionEvents()
+    ) -> BackgroundContentDownloads {
+        BackgroundContentDownloads(store: store, identifier: "test", events: events) { _ in session }
+    }
+
+    private func expectCancelled(_ task: Task<Void, Error>, file: StaticString = #filePath, line: UInt = #line) async {
+        do {
+            try await task.value
+            XCTFail("expected cancellation", file: file, line: line)
+        } catch is CancellationError {
+        } catch {
+            XCTFail("expected cancellation, got \(error)", file: file, line: line)
+        }
+    }
+
+    private func land(_ downloads: BackgroundContentDownloads, _ task: FakeTransferTask, key: String) throws {
+        downloads.finished(taskIdentifier: task.taskIdentifier, key: key, url: task.url, status: 200, location: try temporaryDownload("{}"))
+        downloads.completed(taskIdentifier: task.taskIdentifier, key: key, error: nil)
     }
 
     /// Waits until `session` has made `count` tasks.
@@ -229,19 +246,19 @@ final class BackgroundContentDownloadsTests: XCTestCase {
         try await next.value
     }
 
-    func testCancelAllStopsTheTransfersAndTheirWaiters() async throws {
+    func testCancelStopsTheCourseTransfersAndTheirWaiters() async throws {
         let session = FakeTransferSession()
         let downloads = make(InMemoryContentStore(), session)
-        let waiting = start(downloads, StoreFileRequest(key: key, url: url))
+        let waiting = start(downloads, StoreFileRequest(key: key, url: url, courseCode: "fa", version: 3))
         try await waitForTasks(session, 1)
-        downloads.cancelAll()
+        downloads.cancel(courseCode: "fa")
         do {
             try await waiting.value
             XCTFail("expected cancellation")
         } catch is CancellationError {}
         XCTAssertTrue(session.created[0].cancelled)
         // The cancelled transfer's late completion touches nothing asked since.
-        let again = start(downloads, StoreFileRequest(key: key, url: url))
+        let again = start(downloads, StoreFileRequest(key: key, url: url, courseCode: "fa", version: 3))
         try await waitForTasks(session, 2)
         downloads.completed(taskIdentifier: session.created[0].taskIdentifier, key: key, error: URLError(.cancelled))
         let task = session.created[1]
@@ -257,5 +274,120 @@ final class BackgroundContentDownloadsTests: XCTestCase {
         XCTAssertTrue(downloads.handleEvents(forSession: "test") { called.fulfill() })
         downloads.finishedEvents()
         wait(for: [called], timeout: 2)
+    }
+
+    func testEventsDeliveredBeforeTheHandlerIsStoredStillCallIt() {
+        let events = BackgroundSessionEvents()
+        let downloads = make(InMemoryContentStore(), FakeTransferSession(), events: events)
+        // The reconnected session delivered everything before the app delegate's handleEvents ran.
+        downloads.finishedEvents()
+        let called = expectation(description: "completion")
+        events.store(forSession: "test") { called.fulfill() }
+        wait(for: [called], timeout: 2)
+    }
+
+    func testHandlerStoredBeforeTheSessionExistsIsCalledWhenItsEventsAreDelivered() {
+        let events = BackgroundSessionEvents()
+        let called = expectation(description: "completion")
+        events.store(forSession: "test") { called.fulfill() }
+        let downloads = make(InMemoryContentStore(), FakeTransferSession(), events: events)
+        downloads.finishedEvents()
+        wait(for: [called], timeout: 2)
+    }
+
+    func testTransfersAreTaggedWithTheirCourseVersion() async throws {
+        let session = FakeTransferSession()
+        let downloads = make(InMemoryContentStore(), session)
+        let waiting = start(downloads, StoreFileRequest(key: key, url: url, courseCode: "fa", version: 3))
+        try await waitForTasks(session, 1)
+        XCTAssertEqual(session.created[0].taskDescription, "fa|3|\(key)")
+        XCTAssertEqual(TransferTag("fa|3|\(key)"), TransferTag(key: key, courseCode: "fa", version: 3))
+        // A bare key (no course) is one nobody owns.
+        XCTAssertEqual(TransferTag(key), TransferTag(key: key, courseCode: nil, version: nil))
+        try land(downloads, session.created[0], key: key)
+        try await waiting.value
+    }
+
+    func testCancellingOneCourseLeavesAnotherCoursesTransfersAndWaiters() async throws {
+        let session = FakeTransferSession()
+        let downloads = make(InMemoryContentStore(), session)
+        let esKey = "course/es/v2/units/u1.json"
+        let esURL = URL(string: "https://cdn.test/course/es/v2/units/u1.json")!
+        let fa = start(downloads, StoreFileRequest(key: key, url: url, courseCode: "fa", version: 3))
+        try await waitForTasks(session, 1)
+        let es = start(downloads, StoreFileRequest(key: esKey, url: esURL, courseCode: "es", version: 2))
+        try await waitForTasks(session, 2)
+
+        downloads.cancel(courseCode: "fa")
+        await expectCancelled(fa)
+        XCTAssertTrue(session.created[0].cancelled)
+        XCTAssertFalse(session.created[1].cancelled)
+        try land(downloads, session.created[1], key: esKey)
+        try await es.value
+    }
+
+    func testARecordingTwoCoursesShareGoesOnForTheOneNotCancelled() async throws {
+        let session = FakeTransferSession()
+        let downloads = make(InMemoryContentStore(), session)
+        let shared = "audio/shared.mp3"
+        let sharedURL = URL(string: "https://cdn.test/audio/shared.mp3")!
+        let fa = start(downloads, StoreFileRequest(key: shared, url: sharedURL, courseCode: "fa", version: 3))
+        try await waitForTasks(session, 1)
+        let es = start(downloads, StoreFileRequest(key: shared, url: sharedURL, courseCode: "es", version: 2))
+        try await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(session.created.count, 1)
+
+        downloads.cancel(courseCode: "fa")
+        await expectCancelled(fa)
+        XCTAssertFalse(session.created[0].cancelled)
+        try land(downloads, session.created[0], key: shared)
+        try await es.value
+    }
+
+    func testATransferEnqueuedRightAfterACancelIsUntouched() async throws {
+        let session = FakeTransferSession()
+        let downloads = make(InMemoryContentStore(), session)
+        let first = start(downloads, StoreFileRequest(key: key, url: url, courseCode: "fa", version: 3))
+        try await waitForTasks(session, 1)
+        downloads.cancel(courseCode: "fa")
+        // The learner tapped Download again at once.
+        let again = start(downloads, StoreFileRequest(key: key, url: url, courseCode: "fa", version: 3))
+        try await waitForTasks(session, 2)
+        await expectCancelled(first)
+        try await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertTrue(session.created[0].cancelled)
+        XCTAssertFalse(session.created[1].cancelled)
+        try land(downloads, session.created[1], key: key)
+        try await again.value
+    }
+
+    func testACancelBeforeRelaunchReattachStopsOnlyThatCoursesEarlierTransfers() async throws {
+        let session = FakeTransferSession()
+        let esKey = "course/es/v2/units/u1.json"
+        let esURL = URL(string: "https://cdn.test/course/es/v2/units/u1.json")!
+        let faLeft = FakeTransferTask(id: 7, url: url, description: "fa|3|\(key)")
+        let esLeft = FakeTransferTask(id: 8, url: esURL, description: "es|2|\(esKey)")
+        session.existing = [faLeft, esLeft]
+        let downloads = make(InMemoryContentStore(), session)
+        downloads.cancel(courseCode: "fa")
+        let es = start(downloads, StoreFileRequest(key: esKey, url: esURL, courseCode: "es", version: 2))
+        try await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertTrue(faLeft.cancelled)
+        XCTAssertFalse(esLeft.cancelled)
+        XCTAssertTrue(session.created.isEmpty)
+        try land(downloads, esLeft, key: esKey)
+        try await es.value
+    }
+
+    func testAWaiterDroppedAfterItFinishedLeavesNoIdBehind() async throws {
+        let session = FakeTransferSession()
+        let downloads = make(InMemoryContentStore(), session)
+        let waiting = start(downloads, StoreFileRequest(key: key, url: url))
+        try await waitForTasks(session, 1)
+        try land(downloads, session.created[0], key: key)
+        try await waiting.value
+        // Its cancel raced its own completion: the first waiter's id is 1.
+        downloads.dropWaiter(1)
+        XCTAssertEqual(downloads.heldWaiterIds, 0)
     }
 }

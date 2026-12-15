@@ -17,9 +17,13 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         _ application: UIApplication, handleEventsForBackgroundURLSession identifier: String,
         completionHandler: @escaping () -> Void
     ) {
-        // Called back from urlSessionDidFinishEvents once every event is delivered.
-        if !BackgroundContentDownloads.shared.handleEvents(forSession: identifier, completion: completionHandler) {
+        guard identifier == BackgroundContentDownloads.sessionIdentifier else {
             completionHandler()
+            return
         }
+        // Stored apart from the session, before it is touched: called once urlSessionDidFinishEvents has run, whether
+        // that came before this or comes after.
+        BackgroundSessionEvents.shared.store(forSession: identifier, completion: completionHandler)
+        _ = BackgroundContentDownloads.shared
     }
 }

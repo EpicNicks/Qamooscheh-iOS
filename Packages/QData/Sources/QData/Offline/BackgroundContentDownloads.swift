@@ -1,14 +1,19 @@
 import Foundation
 import QNetwork
 
-/// One course file to put in the store: where it is read from and the store key it lands under.
+/// One course file to put in the store: where it is read from, the store key it lands under, and the course version it
+/// is fetched for (a cancel stops only that course's transfers).
 public struct StoreFileRequest: Equatable, Sendable {
     public let key: String
     public let url: URL
+    public let courseCode: String?
+    public let version: Int?
 
-    public init(key: String, url: URL) {
+    public init(key: String, url: URL, courseCode: String? = nil, version: Int? = nil) {
         self.key = key
         self.url = url
+        self.courseCode = courseCode
+        self.version = version
     }
 }
 
@@ -20,8 +25,78 @@ public protocol StoreFileDownloading: Sendable {
     /// non-HTTP one, `FileHashMismatchError` when a content-addressed file doesn't hash to its name, and the transport's
     /// error (a `URLError`) when nothing came back. A caller cancelled stops waiting; the transfer goes on.
     func download(_ request: StoreFileRequest) async throws
-    /// Stops every transfer (the learner cancelled). Files already in are kept.
-    func cancelAll()
+    /// The learner cancelled `courseCode`: its transfers stop and its waiters throw `CancellationError`. Other courses'
+    /// transfers and waiters are untouched, as is anything asked after this returns. Files already in are kept.
+    func cancel(courseCode: String)
+}
+
+/// A transfer's `taskDescription`: `<course>|<version>|<store key>`, so a relaunch knows whose it is. A bare key (no
+/// course) is read as one nobody owns.
+struct TransferTag: Equatable {
+    let key: String
+    let courseCode: String?
+    let version: Int?
+
+    init(key: String, courseCode: String?, version: Int?) {
+        self.key = key
+        self.courseCode = courseCode
+        self.version = version
+    }
+
+    init?(_ description: String?) {
+        guard let description, !description.isEmpty else { return nil }
+        let parts = description.split(separator: "|", maxSplits: 2, omittingEmptySubsequences: false)
+        if parts.count == 3, !parts[0].isEmpty, let version = Int(parts[1]), !parts[2].isEmpty {
+            self.init(key: String(parts[2]), courseCode: String(parts[0]), version: version)
+        } else {
+            self.init(key: description, courseCode: nil, version: nil)
+        }
+    }
+
+    var description: String {
+        guard let courseCode else { return key }
+        return "\(courseCode)|\(version ?? 0)|\(key)"
+    }
+}
+
+/// Holds the system's completion handler for a background session's events (the app delegate's
+/// `handleEventsForBackgroundURLSession`) apart from the session, and calls it once the session has delivered its events,
+/// whichever of the two comes first.
+public final class BackgroundSessionEvents: @unchecked Sendable {
+    public static let shared = BackgroundSessionEvents()
+
+    private let lock = NSLock()
+    private var handlers: [String: () -> Void] = [:]
+    /// Sessions that delivered their events before a handler was stored.
+    private var delivered = Set<String>()
+
+    public init() {}
+
+    /// The system's handler for `identifier`'s events: called on the main queue once they are delivered, at once if
+    /// they already are.
+    public func store(forSession identifier: String, completion: @escaping () -> Void) {
+        lock.lock()
+        if delivered.remove(identifier) != nil {
+            lock.unlock()
+            DispatchQueue.main.async { completion() }
+            return
+        }
+        let replaced = handlers.updateValue(completion, forKey: identifier)
+        lock.unlock()
+        if let replaced { DispatchQueue.main.async { replaced() } }
+    }
+
+    /// `identifier`'s session delivered every event (`urlSessionDidFinishEvents`).
+    public func finished(session identifier: String) {
+        lock.lock()
+        guard let completion = handlers.removeValue(forKey: identifier) else {
+            delivered.insert(identifier)
+            lock.unlock()
+            return
+        }
+        lock.unlock()
+        DispatchQueue.main.async { completion() }
+    }
 }
 
 /// `audio/<sha256>.<ext>` names its own hash; nil for any other key.
@@ -90,7 +165,14 @@ public final class BackgroundContentDownloads: NSObject, StoreFileDownloading, @
 
     private struct Waiter {
         let id: Int
+        let courseCode: String?
         let continuation: CheckedContinuation<Void, Error>
+    }
+
+    /// A transfer this launch knows of: created here, or reattached from an earlier launch.
+    private struct Transfer {
+        let task: BackgroundTransferTask
+        let tag: TransferTag
     }
 
     private enum Finish {
@@ -100,27 +182,31 @@ public final class BackgroundContentDownloads: NSObject, StoreFileDownloading, @
 
     private let store: ContentFileStore
     private let identifier: String
+    private let events: BackgroundSessionEvents
     private var session: BackgroundTransferSession!
 
     private let lock = NSLock()
     /// The transfer under way for each store key.
-    private var inFlight: [String: BackgroundTransferTask] = [:]
+    private var inFlight: [String: Transfer] = [:]
     private var waiters: [String: [Waiter]] = [:]
     /// What `didFinishDownloadingTo` made of each transfer, until it completes.
     private var finishes: [Int: Finish] = [:]
     private var nextWaiterId = 0
-    /// Waiters cancelled before they were registered.
+    /// Waiters given an id and not registered yet.
+    private var pendingWaiters = Set<Int>()
+    /// Pending waiters cancelled before they were registered.
     private var cancelledWaiters = Set<Int>()
     private var attached = false
     private var attaching = false
     private var attachWaiters: [CheckedContinuation<Void, Never>] = []
     /// Transfers that completed while the session's tasks were being read, so they aren't taken as still running.
     private var completedWhileAttaching = Set<Int>()
-    private var eventsCompletion: (() -> Void)?
+    /// Courses cancelled before the session's tasks were read: their transfers from an earlier launch stop once read.
+    private var cancelledBeforeAttach = Set<String>()
 
     /// On a background `URLSession` with `identifier`.
-    public convenience init(store: ContentFileStore, identifier: String) {
-        self.init(store: store, identifier: identifier) { delegate in
+    public convenience init(store: ContentFileStore, identifier: String, events: BackgroundSessionEvents = .shared) {
+        self.init(store: store, identifier: identifier, events: events) { delegate in
             let configuration = URLSessionConfiguration.background(withIdentifier: identifier)
             configuration.isDiscretionary = false
             #if os(iOS)
@@ -133,10 +219,12 @@ public final class BackgroundContentDownloads: NSObject, StoreFileDownloading, @
     /// On the session `makeSession` builds for this delegate (a fake in tests).
     public init(
         store: ContentFileStore, identifier: String = BackgroundContentDownloads.sessionIdentifier,
+        events: BackgroundSessionEvents = .shared,
         makeSession: (BackgroundContentDownloads) -> BackgroundTransferSession
     ) {
         self.store = store
         self.identifier = identifier
+        self.events = events
         super.init()
         self.session = makeSession(self)
     }
@@ -151,16 +239,19 @@ public final class BackgroundContentDownloads: NSObject, StoreFileDownloading, @
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
                 var started: BackgroundTransferTask?
                 lock.lock()
+                pendingWaiters.remove(id)
                 if cancelledWaiters.remove(id) != nil {
                     lock.unlock()
                     continuation.resume(throwing: CancellationError())
                     return
                 }
-                waiters[request.key, default: []].append(Waiter(id: id, continuation: continuation))
+                waiters[request.key, default: []].append(
+                    Waiter(id: id, courseCode: request.courseCode, continuation: continuation))
                 if inFlight[request.key] == nil {
+                    let tag = TransferTag(key: request.key, courseCode: request.courseCode, version: request.version)
                     let task = session.makeDownloadTask(with: request.url)
-                    task.taskDescription = request.key
-                    inFlight[request.key] = task
+                    task.taskDescription = tag.description
+                    inFlight[request.key] = Transfer(task: task, tag: tag)
                     started = task
                 }
                 lock.unlock()
@@ -171,18 +262,32 @@ public final class BackgroundContentDownloads: NSObject, StoreFileDownloading, @
         }
     }
 
-    public func cancelAll() {
+    /// Settled under the lock against the transfers this launch tracks, so a transfer or waiter added after it returns
+    /// is never touched. A transfer another course is still waiting for goes on (a recording two courses share).
+    public func cancel(courseCode: String) {
         lock.lock()
-        let tasks = Array(inFlight.values)
-        inFlight = [:]
-        let dropped = waiters.values.flatMap { $0 }
-        waiters = [:]
-        lock.unlock()
-        for task in tasks { task.cancel() }
-        // Transfers no waiter knew of (left from an earlier launch, not yet reattached).
-        session.transferTasks { tasks in
-            for task in tasks { task.cancel() }
+        var dropped: [Waiter] = []
+        var droppedKeys = Set<String>()
+        for key in Array(waiters.keys) {
+            let list = waiters[key] ?? []
+            let mine = list.filter { $0.courseCode == courseCode }
+            guard !mine.isEmpty else { continue }
+            let rest = list.filter { $0.courseCode != courseCode }
+            dropped += mine
+            droppedKeys.insert(key)
+            waiters[key] = rest.isEmpty ? nil : rest
         }
+        // Stopped: nobody else waits for it, and it is this course's (tagged so, or only this course waited for it).
+        let stoppedKeys = inFlight.filter { key, transfer in
+            waiters[key] == nil && (transfer.tag.courseCode == courseCode || droppedKeys.contains(key))
+        }.map { $0.key }
+        var stopped: [BackgroundTransferTask] = []
+        for key in stoppedKeys {
+            if let transfer = inFlight.removeValue(forKey: key) { stopped.append(transfer.task) }
+        }
+        if !attached { cancelledBeforeAttach.insert(courseCode) }
+        lock.unlock()
+        for task in stopped { task.cancel() }
         for waiter in dropped { waiter.continuation.resume(throwing: CancellationError()) }
     }
 
@@ -204,20 +309,30 @@ public final class BackgroundContentDownloads: NSObject, StoreFileDownloading, @
         }
     }
 
+    /// Every transfer here is from an earlier launch: nothing is enqueued before this has run.
     private func reattached(_ tasks: [BackgroundTransferTask]) {
         lock.lock()
+        var stopped: [BackgroundTransferTask] = []
+        var kept: [BackgroundTransferTask] = []
         for task in tasks {
-            guard let key = task.taskDescription, inFlight[key] == nil,
-                  !completedWhileAttaching.contains(task.taskIdentifier) else { continue }
-            inFlight[key] = task
+            guard let tag = TransferTag(task.taskDescription) else { continue }
+            if let code = tag.courseCode, cancelledBeforeAttach.contains(code) {
+                stopped.append(task)
+                continue
+            }
+            guard inFlight[tag.key] == nil, !completedWhileAttaching.contains(task.taskIdentifier) else { continue }
+            inFlight[tag.key] = Transfer(task: task, tag: tag)
+            kept.append(task)
         }
         completedWhileAttaching = []
+        cancelledBeforeAttach = []
         attached = true
         let resumed = attachWaiters
         attachWaiters = []
         lock.unlock()
+        for task in stopped { task.cancel() }
         // A transfer created and never started is started now.
-        for task in tasks where task.taskDescription != nil { task.resume() }
+        for task in kept { task.resume() }
         for continuation in resumed { continuation.resume() }
     }
 
@@ -225,11 +340,12 @@ public final class BackgroundContentDownloads: NSObject, StoreFileDownloading, @
         lock.lock()
         defer { lock.unlock() }
         nextWaiterId += 1
+        pendingWaiters.insert(nextWaiterId)
         return nextWaiterId
     }
 
     /// A caller cancelled: it stops waiting, and the transfer carries on for whoever asks next.
-    private func dropWaiter(_ id: Int) {
+    func dropWaiter(_ id: Int) {
         lock.lock()
         var dropped: Waiter?
         for (key, list) in waiters {
@@ -240,9 +356,17 @@ public final class BackgroundContentDownloads: NSObject, StoreFileDownloading, @
             waiters[key] = rest.isEmpty ? nil : rest
             break
         }
-        if dropped == nil { cancelledWaiters.insert(id) }
+        // Not registered yet: it is turned away when it is. Already resumed: nothing to do.
+        if dropped == nil, pendingWaiters.contains(id) { cancelledWaiters.insert(id) }
         lock.unlock()
         dropped?.continuation.resume(throwing: CancellationError())
+    }
+
+    /// How many ids are held for waiters not yet registered or cancelled before registering (tests).
+    var heldWaiterIds: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return pendingWaiters.count + cancelledWaiters.count
     }
 
     // MARK: Per-file handling (the delegate's)
@@ -282,7 +406,7 @@ public final class BackgroundContentDownloads: NSObject, StoreFileDownloading, @
         let finish = finishes.removeValue(forKey: taskIdentifier)
         if !attached { completedWhileAttaching.insert(taskIdentifier) }
         var resumed: [Waiter] = []
-        if let key, let current = inFlight[key], current.taskIdentifier == taskIdentifier {
+        if let key, let current = inFlight[key], current.task.taskIdentifier == taskIdentifier {
             inFlight[key] = nil
             resumed = waiters.removeValue(forKey: key) ?? []
         }
@@ -306,37 +430,30 @@ public final class BackgroundContentDownloads: NSObject, StoreFileDownloading, @
 
     // MARK: Background events
 
-    /// The system relaunched the app for this session's events: `completion` is called once they are all delivered.
-    /// False when `identifier` is not this session's.
+    /// The system relaunched the app for this session's events: `completion` is called once they are all delivered,
+    /// at once if they already are. False when `identifier` is not this session's.
     @discardableResult
     public func handleEvents(forSession identifier: String, completion: @escaping () -> Void) -> Bool {
         guard identifier == self.identifier else { return false }
-        lock.lock()
-        eventsCompletion = completion
-        lock.unlock()
+        events.store(forSession: identifier, completion: completion)
         return true
     }
 
     func finishedEvents() {
-        lock.lock()
-        let completion = eventsCompletion
-        eventsCompletion = nil
-        lock.unlock()
-        guard let completion else { return }
-        DispatchQueue.main.async { completion() }
+        events.finished(session: identifier)
     }
 }
 
 extension BackgroundContentDownloads: URLSessionDownloadDelegate {
     public func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
         finished(
-            taskIdentifier: downloadTask.taskIdentifier, key: downloadTask.taskDescription,
+            taskIdentifier: downloadTask.taskIdentifier, key: TransferTag(downloadTask.taskDescription)?.key,
             url: downloadTask.originalRequest?.url, status: (downloadTask.response as? HTTPURLResponse)?.statusCode,
             location: location)
     }
 
     public func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        completed(taskIdentifier: task.taskIdentifier, key: task.taskDescription, error: error)
+        completed(taskIdentifier: task.taskIdentifier, key: TransferTag(task.taskDescription)?.key, error: error)
     }
 
     public func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {

@@ -118,10 +118,10 @@ final class CourseDownloaderTests: XCTestCase {
     private func makeBackgroundDownloader(
         _ store: ContentFileStore, _ files: [String: String], session: FakeTransferSession = FakeTransferSession()
     ) -> CourseDownloader {
-        let downloads = BackgroundContentDownloads(store: store, identifier: "test") { _ in session }
+        let downloads = BackgroundContentDownloads(store: store, identifier: "test", events: BackgroundSessionEvents()) { _ in session }
         session.onResume = { [weak downloads] task in
             DispatchQueue.global().async {
-                guard let downloads, let key = task.taskDescription else { return }
+                guard let downloads, let key = TransferTag(task.taskDescription)?.key else { return }
                 let body = files[task.url.path]
                 let location = (try? temporaryDownload(body ?? "")) ?? URL(fileURLWithPath: "/nonexistent")
                 downloads.finished(
@@ -144,8 +144,11 @@ final class CourseDownloaderTests: XCTestCase {
 
         XCTAssertEqual(store.keys, expectedKeys(audioSha, variantSha))
         XCTAssertTrue(downloader.isUsable(courseCode: "fa", version: 3, manifestSha256: manifestSha))
-        // Every kept file went through the background session, once, tagged with its store key.
-        let tagged = session.created.compactMap { $0.taskDescription }
+        // Every kept file went through the background session, once, tagged with its course version and store key.
+        let tags = session.created.compactMap { TransferTag($0.taskDescription) }
+        XCTAssertEqual(tags.count, session.created.count)
+        XCTAssertTrue(tags.allSatisfy { $0.courseCode == "fa" && $0.version == 3 })
+        let tagged = tags.map { $0.key }
         XCTAssertEqual(tagged.count, Set(tagged).count)
         XCTAssertEqual(Set(tagged), expectedKeys(audioSha, variantSha).subtracting([
             "course/fa/v3/.complete", "course/fa/v3/manifest.json", "course/fa/v3/.selection",
