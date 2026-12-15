@@ -46,7 +46,8 @@ public func playJourneyTransition(_ transition: JourneyTransition, animator: Jou
     if !transition.edges.isEmpty || !transition.openedStoryKeys.isEmpty {
         await animator.drawEdges(transition.edges, storyKeys: transition.openedStoryKeys)
     }
-    if !transition.unlockedSkillKeys.isEmpty { await animator.playUnlock(transition.unlockedSkillKeys) }
+    let unlocked = transition.unlockedSkillKeys + transition.openedStoryKeys
+    if !unlocked.isEmpty { await animator.playUnlock(unlocked) }
 }
 
 private func allSkills(_ path: [PathUnit]) -> [String: PathSkill] {
@@ -88,17 +89,6 @@ private func walkedEdges(_ path: [PathUnit]) -> [JourneyEdge] {
     return result
 }
 
-/// The side lessons (stories, listening) on the road that are not locked there, by key.
-private func roadLockedSides(_ path: [PathUnit]) -> [String: Bool] {
-    var result: [String: Bool] = [:]
-    for unit in path {
-        for skill in unit.otherSkills where skill.category.branchesOffRoad {
-            result[skill.skillKey] = sidePathLocked(skill, in: unit)
-        }
-    }
-    return result
-}
-
 /// The transition between two snapshots of the path, or nil when there is nothing to animate: the lesson was not newly
 /// completed (a replay, practice, or one already done), or the cursor did not move (a passed-over fork alternate, the
 /// last lesson of the course). `unlockedSkillKeys` are the lessons at the new current position, the next unit's first
@@ -120,12 +110,8 @@ public func diffPathProgress(before: [PathUnit], after: [PathUnit], completedSki
     let edges = walkedEdges(after).filter { !walkedBefore.contains($0) }
     let unlocked = after.first(where: { $0.unitKey == currentAfter.unitKey })?
         .standardPositions[currentAfter.index].skills.map { $0.skillKey } ?? []
-    let lockedBefore = roadLockedSides(before)
-    var opened: [String] = []
-    for unit in after {
-        for skill in unit.otherSkills where skill.category.branchesOffRoad {
-            if !sidePathLocked(skill, in: unit) && lockedBefore[skill.skillKey] == true { opened.append(skill.skillKey) }
-        }
-    }
+    let opened = after.flatMap { $0.otherSkills }
+        .filter { $0.roadStatus != .locked && skillsBefore[$0.skillKey]?.roadStatus == .locked }
+        .map { $0.skillKey }
     return JourneyTransition(completedSkillKey: completedSkillKey, edges: edges, unlockedSkillKeys: unlocked, openedStoryKeys: opened)
 }

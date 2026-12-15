@@ -33,16 +33,16 @@ public struct StoryVine: Equatable, Sendable {
 }
 
 /// A spur per story, plus the stretch of road past either end of the lessons that `roadVines` (lesson to lesson) does
-/// not cover. `rows` are `buildRoadRows(unit)` and `layout` is laid out from them. A story counts as reached when it is
-/// not `sidePathLocked` (Android's road status).
-public func storyVines(_ rows: [RoadRow], unit: PathUnit, layout: RowsLayout) -> [StoryVine] {
+/// not cover. `rows` are `buildRoadRows(unit)`, `positions` the unit's standard positions, and `layout` is laid out from
+/// the rows. A story counts as reached when its `roadStatus` is not locked.
+public func storyVines(_ rows: [RoadRow], positions: [PathPosition], layout: RowsLayout) -> [StoryVine] {
     var junctions: [Int: RowNode] = [:]
     var ends: [Int: RowNode] = [:]
     for node in layout.nodes {
         if node.kind == .junction { junctions[node.rowIndex] = node }
         if node.kind == .side { ends[node.rowIndex] = node }
     }
-    func reached(_ skill: PathSkill) -> Bool { !sidePathLocked(skill, in: unit) }
+    func reached(_ skill: PathSkill) -> Bool { skill.roadStatus != .locked }
     func story(_ row: RoadRow) -> PathSkill? {
         if case let .side(skill, _) = row { return skill }
         return nil
@@ -64,7 +64,7 @@ public func storyVines(_ rows: [RoadRow], unit: PathUnit, layout: RowsLayout) ->
 
     if first > 0, let from = junctions[0] {
         let stories = rows[0..<first].compactMap(story)
-        let grown = (unit.standardPositions.first?.status ?? .locked) != .locked
+        let grown = (positions.first?.status ?? .locked) != .locked
         result.append(StoryVine(
             kind: .head, storyKeys: stories.map { $0.skillKey }, grown: grown,
             fromX: from.x, fromY: from.y, toX: from.x, toY: firstLesson.y))

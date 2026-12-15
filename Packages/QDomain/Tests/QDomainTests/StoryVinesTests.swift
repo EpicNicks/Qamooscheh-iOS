@@ -28,7 +28,7 @@ final class StoryVinesTests: XCTestCase {
             if case let .side(_, side) = row { return .side(side) }
             return .position(count: 1)
         }
-        return storyVines(rows, unit: unit, layout: computeRowsLayout(inputs, config: config, side: lane))
+        return storyVines(rows, positions: unit.standardPositions, layout: computeRowsLayout(inputs, config: config, side: lane))
     }
 
     func testASpurIsGrownOnceItsStoryIsReached() {
