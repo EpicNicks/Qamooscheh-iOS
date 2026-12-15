@@ -66,15 +66,19 @@ public struct PathTheme: Equatable, Sendable {
         return sideNodeSize
     }
 
-    /// Web defaultPathTheme: a 100pt node in a 320-unit logical width, a branch spread small enough that the edge clamp
-    /// never fires. The compact layout shortens rows so more of the road fits on a phone and shrinks the node to 84pt
-    /// (nodeHalfWidth 42) to leave room for a story's spur.
+    /// Web defaultPathTheme, with leaves half as large again as web's tiles: a 150pt node in a 320-unit logical width.
+    /// The compact layout shortens rows so more of the road fits on a phone and shrinks the node to 126pt
+    /// (nodeHalfWidth 63). Rows are as much taller as the leaves are, so the vines between them keep their length.
     public static let standard = PathTheme(
         id: "default",
-        layout: RoadLayoutConfig(rowHeight: 205, branchSpread: 110, logicalWidth: 320, nodeHalfWidth: 50),
-        compactLayout: RoadLayoutConfig(rowHeight: 180, branchSpread: 108, logicalWidth: 320, nodeHalfWidth: 42),
-        nodeSize: 100,
-        compactNodeSize: 84
+        layout: RoadLayoutConfig(rowHeight: 265, branchSpread: 110, logicalWidth: 320, nodeHalfWidth: 75),
+        compactLayout: RoadLayoutConfig(rowHeight: 230, branchSpread: 108, logicalWidth: 320, nodeHalfWidth: 63),
+        nodeSize: 150,
+        compactNodeSize: 126,
+        sideLane: SideRoadConfig(spurRowHeight: 190, sideOffset: 110, sideHalfWidth: 75),
+        compactSideLane: SideRoadConfig(spurRowHeight: 158, sideOffset: 110, sideHalfWidth: 63),
+        sideNodeSize: 150,
+        compactSideNodeSize: 126
     )
 }
 

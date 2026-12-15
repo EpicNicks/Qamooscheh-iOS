@@ -6,8 +6,7 @@ import QDesign
 let vineMarginX: CGFloat = 24
 let vineMarginY: CGFloat = 16
 
-/// A vine leaves from just below a leaf's tip, so its seed bud shows, and ends just under the next leaf's stem.
-let vineStartGap: CGFloat = 4
+/// A vine starts under the middle of its leaf, which hides its first stretch, and ends just under the next leaf's stem.
 let vineEndTuck: CGFloat = 6
 
 /// One vine of the road, placed in the road's top-leading coordinates (already mirrored for right-to-left).
@@ -63,9 +62,15 @@ struct RoadParsleyPlacement {
         leftOf(logicalX, size: size) + size / 2
     }
 
+    /// The top-left corner of the box of a node `size` wide centred on (`logicalX`, `y`), already mirrored: the road
+    /// places it from the left in both directions, so where it lands never depends on its own width.
+    func nodeOrigin(_ logicalX: Double, y: Double, size: CGFloat) -> CGPoint {
+        CGPoint(x: leftOf(logicalX, size: size), y: CGFloat(y) - skillNodeHeight(size) / 2)
+    }
+
     private func startX(_ vine: RoadVine) -> CGFloat { nodeCentreX(vine.fromX, size: nodeSize) }
     private func endX(_ vine: RoadVine) -> CGFloat { nodeCentreX(vine.toX, size: nodeSize) }
-    private func startY(_ vine: RoadVine) -> CGFloat { CGFloat(vine.fromY) + nodeHeight / 2 + vineStartGap }
+    private func startY(_ vine: RoadVine) -> CGFloat { CGFloat(vine.fromY) }
     private func endY(_ vine: RoadVine) -> CGFloat { CGFloat(vine.toY) - nodeHeight / 2 + vineEndTuck }
 
     /// Where a side vine leaves the road: on the grown vine nearest its story, which beside a fork is not the centre.
@@ -113,33 +118,48 @@ struct RoadParsleyPlacement {
                     id: id, pose: pose,
                     shape: .down(x: centreX(branch.fromX), y: fromY, length: CGFloat(branch.toY) - nodeHeight / 2 + vineEndTuck - fromY, endOffsetX: 0)))
             case .tail:
-                let start = fromY + nodeHeight / 2 + vineStartGap
+                // From under the middle of the last lesson's leaf, like the vines between lessons.
                 result.append(PlacedVine(
                     id: id, pose: pose,
-                    shape: .down(x: centreX(branch.fromX), y: start, length: max(CGFloat(branch.toY) - start, 0), endOffsetX: 0)))
+                    shape: .down(x: centreX(branch.fromX), y: fromY, length: max(CGFloat(branch.toY) - fromY, 0), endOffsetX: 0)))
             }
         }
         return result
     }
 
+    // The leaf and the label on it follow the same pose: the label moves onto the leaf once it is open.
+    private func leafPose(skillKeys: [String], reached: Bool) -> LeafPose {
+        poses?.leafPose(skillKeys: skillKeys, reached: reached) ?? (reached ? .open : .closed)
+    }
+
+    private func skills(of node: RoadNode) -> [PathSkill] {
+        let position = road.positions[node.positionIndex]
+        return road.collapseForks ? position.skills : [position.skills[node.skillIndex]]
+    }
+
+    func skillLeafPose(_ node: RoadNode) -> LeafPose {
+        leafPose(skillKeys: skills(of: node).map { $0.skillKey }, reached: road.positions[node.positionIndex].status != .locked)
+    }
+
+    func storyLeafPose(_ skill: PathSkill) -> LeafPose {
+        leafPose(skillKeys: [skill.skillKey], reached: skill.roadStatus != .locked)
+    }
+
     var leaves: [PlacedLeaf] {
         var result: [PlacedLeaf] = []
         for node in road.layout.nodes {
-            let position = road.positions[node.positionIndex]
-            let skills = road.collapseForks ? position.skills : [position.skills[node.skillIndex]]
-            let reached = position.status != .locked
-            let pose = poses?.leafPose(skillKeys: skills.map { $0.skillKey }, reached: reached) ?? (reached ? .open : .closed)
+            let nodeSkills = skills(of: node)
+            let pose = skillLeafPose(node)
             result.append(PlacedLeaf(
                 id: "leaf:\(node.positionIndex):\(node.skillIndex)",
                 pose: pose,
                 height: nodeHeight,
                 centreX: nodeCentreX(node.x, size: nodeSize),
                 centreY: CGFloat(node.y),
-                stowed: skills.allSatisfy { $0.stowed }))
+                stowed: nodeSkills.allSatisfy { $0.stowed }))
         }
         for node in road.sideNodes {
-            let reached = node.skill.roadStatus != .locked
-            let pose = poses?.leafPose(skillKeys: [node.skill.skillKey], reached: reached) ?? (reached ? .open : .closed)
+            let pose = storyLeafPose(node.skill)
             result.append(PlacedLeaf(
                 id: "story:\(node.skill.skillKey)",
                 pose: pose,
@@ -235,35 +255,46 @@ public struct SkillRoadView: View {
             // Tapping a side lesson opens it directly (no popover); a locked one does nothing.
             ForEach(Array(road.sideNodes.enumerated()), id: \.offset) { entry in
                 let node = entry.element
+                let origin = placement.nodeOrigin(node.x, y: node.y, size: storySize)
                 SideNodeView(
                     skill: node.skill,
                     locked: node.locked,
                     size: storySize,
                     theme: theme,
                     palette: p,
+                    leafOpen: placement.storyLeafPose(node.skill) == .open,
                     onTap: { onSideTap(node.skill) }
                 )
-                .offset(x: placement.leftOf(node.x, size: storySize), y: CGFloat(node.y) - placement.storyHeight / 2)
+                .environment(\.layoutDirection, layoutDirection)
+                .offset(x: origin.x, y: origin.y)
             }
 
             ForEach(Array(road.layout.nodes.enumerated()), id: \.offset) { entry in
                 let node = entry.element
                 let position = road.positions[node.positionIndex]
-                nodeView(position: position, skillIndex: node.skillIndex, size: nodeSize, palette: p)
-                    .offset(x: placement.leftOf(node.x, size: nodeSize), y: CGFloat(node.y) - placement.nodeHeight / 2)
+                let origin = placement.nodeOrigin(node.x, y: node.y, size: nodeSize)
+                nodeView(
+                    position: position, skillIndex: node.skillIndex, size: nodeSize, palette: p,
+                    leafOpen: placement.skillLeafPose(node) == .open)
+                    .environment(\.layoutDirection, layoutDirection)
+                    .offset(x: origin.x, y: origin.y)
             }
         }
         .frame(width: width, height: CGFloat(road.layout.totalHeight), alignment: .topLeading)
+        // The placement already mirrors x, so every child is placed from the left whatever the direction; each node's
+        // own content keeps the road's direction.
+        .environment(\.layoutDirection, .leftToRight)
     }
 
     @ViewBuilder
-    private func nodeView(position: PathPosition, skillIndex: Int, size: CGFloat, palette p: AppPalette) -> some View {
+    private func nodeView(position: PathPosition, skillIndex: Int, size: CGFloat, palette p: AppPalette, leafOpen: Bool) -> some View {
         if road.collapseForks && position.skills.count > 1 {
             SkillGroupNodeView(
                 position: position,
                 size: size,
                 theme: theme,
                 palette: p,
+                leafOpen: leafOpen,
                 onTap: { onGroupTap(position) }
             )
         } else {
@@ -276,6 +307,7 @@ public struct SkillRoadView: View {
                 size: size,
                 theme: theme,
                 palette: p,
+                leafOpen: leafOpen,
                 onTap: { onSkillTap(skill) }
             )
             // The lesson popover opens above the node it belongs to (one open at a time, by popover id).

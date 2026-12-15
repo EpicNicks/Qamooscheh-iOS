@@ -49,16 +49,16 @@ public struct PathRoadShowcase: View {
             VStack(spacing: 24) {
                 HStack(spacing: 16) {
                     leafed(reached: false) { SkillNodeView(title: "Locked", status: .locked) }
-                    leafed(reached: true) { SkillNodeView(title: "Current", status: .current) }
-                    leafed(reached: true) { SkillNodeView(title: "Done", status: .unlocked) }
+                    leafed(reached: true) { SkillNodeView(title: "Current", status: .current, leafOpen: true) }
+                    leafed(reached: true) { SkillNodeView(title: "Done", status: .unlocked, leafOpen: true) }
                 }
                 HStack(spacing: 16) {
-                    leafed(reached: true) { SkillNodeView(title: "Branch done", status: .unlocked, completed: true) }
-                    leafed(reached: true, stowed: true) { SkillNodeView(title: "Stowed", status: .unlocked, completed: true, stowed: true) }
+                    leafed(reached: true) { SkillNodeView(title: "Branch done", status: .unlocked, completed: true, leafOpen: true) }
+                    leafed(reached: true, stowed: true) { SkillNodeView(title: "Stowed", status: .unlocked, completed: true, stowed: true, leafOpen: true) }
                 }
                 HStack(spacing: 24) {
                     leafed(reached: false) { SkillGroupNodeView(position: PathRoadFixtures.positions()[3]) }
-                    leafed(reached: true) { SkillGroupNodeView(position: PathRoadFixtures.positions()[1]) }
+                    leafed(reached: true) { SkillGroupNodeView(position: PathRoadFixtures.positions()[1], leafOpen: true) }
                 }
                 PlacementTestNodeView()
                 SkillRoadView(road: PathRoadFixtures.road(compact: true))

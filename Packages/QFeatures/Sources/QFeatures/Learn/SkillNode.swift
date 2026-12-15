@@ -11,6 +11,7 @@ public struct SkillNodeView<Badge: View>: View {
     private let completed: Bool
     private let branch: Bool
     private let stowed: Bool
+    private let leafOpen: Bool
     private let accessibilityText: String
     private let size: CGFloat?
     private let theme: PathTheme
@@ -25,6 +26,7 @@ public struct SkillNodeView<Badge: View>: View {
     ///   - branch: whether `completed` marks one finished alternate of a fork rather than a whole finished group.
     ///   - stowed: stowed and not yet passed: its leaf is grey (see `SkillLeafView`) but it is still open to tap.
     ///   - size: the node's width; the theme's `nodeSize` when nil. A phone's is smaller.
+    ///   - leafOpen: whether the leaf under it is fully open, so the title sits on its palm (see `LeafLabel`).
     public init(
         title: String,
         status: SkillStatus,
@@ -35,6 +37,7 @@ public struct SkillNodeView<Badge: View>: View {
         size: CGFloat? = nil,
         theme: PathTheme = .standard,
         palette: AppPalette? = nil,
+        leafOpen: Bool = false,
         onTap: @escaping () -> Void = {},
         @ViewBuilder badge: () -> Badge
     ) {
@@ -43,6 +46,7 @@ public struct SkillNodeView<Badge: View>: View {
         self.completed = completed
         self.branch = branch
         self.stowed = stowed
+        self.leafOpen = leafOpen
         self.accessibilityText = accessibilityLabel ?? title
         self.size = size
         self.theme = theme
@@ -63,7 +67,9 @@ public struct SkillNodeView<Badge: View>: View {
         let check: UInt32? = drawCompleted ? (branch ? p.current : p.primary) : nil
         Button(action: onTap) {
             ZStack {
-                TitlePlate(text: title, color: titleColor, check: check, palette: p, badge: badge)
+                LeafLabel(open: leafOpen, nodeHeight: skillNodeHeight(width)) {
+                    TitlePlate(text: title, color: titleColor, check: check, palette: p, badge: badge)
+                }
             }
             .frame(width: width, height: skillNodeHeight(width))
             .contentShape(Rectangle())
@@ -87,14 +93,49 @@ extension SkillNodeView where Badge == EmptyView {
         size: CGFloat? = nil,
         theme: PathTheme = .standard,
         palette: AppPalette? = nil,
+        leafOpen: Bool = false,
         onTap: @escaping () -> Void = {}
     ) {
         self.init(
             title: title, status: status, completed: completed, branch: branch, stowed: stowed,
-            accessibilityLabel: accessibilityLabel, size: size, theme: theme, palette: palette, onTap: onTap,
+            accessibilityLabel: accessibilityLabel, size: size, theme: theme, palette: palette, leafOpen: leafOpen, onTap: onTap,
             badge: { EmptyView() }
         )
     }
+}
+
+/// How far above the node's centre a label sits on an open leaf, as a share of the node's height: on the leaf's palm.
+let leafLabelRaise: CGFloat = 0.2
+
+/// Places what is written on a leaf (today a `TitlePlate`; any content will do, such as an image) over the node's
+/// centre, where the closed bud is. Once the leaf has finished opening (`open`) it moves up onto the open leaf's palm. A
+/// leaf already open when this is first shown starts there. Only the label moves: the node's tap target stays put.
+struct LeafLabel<Content: View>: View {
+    let open: Bool
+    let nodeHeight: CGFloat
+    let content: Content
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(open: Bool, nodeHeight: CGFloat, @ViewBuilder content: () -> Content) {
+        self.open = open
+        self.nodeHeight = nodeHeight
+        self.content = content()
+    }
+
+    var body: some View {
+        // Android's tween(600) eases with FastOutSlowIn; reduce motion snaps.
+        let animation: Animation? = reduceMotion ? nil : .timingCurve(0.4, 0, 0.2, 1, duration: 0.6)
+        content
+            .animation(animation) { label in
+                label.offset(y: -leafLabelOffset(open: open, nodeHeight: nodeHeight))
+            }
+    }
+}
+
+/// How far up a leaf's label sits: on the open leaf's palm, or over the node's centre while the leaf is not open.
+func leafLabelOffset(open: Bool, nodeHeight: CGFloat) -> CGFloat {
+    open ? nodeHeight * leafLabelRaise : 0
 }
 
 /// A node's title on a plate, so it stays legible over a leaf. Its width is at most what the node proposes. `check`

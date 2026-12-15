@@ -10,6 +10,7 @@ public struct SkillGroupNodeView: View {
     private let size: CGFloat?
     private let theme: PathTheme
     private let palette: AppPalette?
+    private let leafOpen: Bool
     private let onTap: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
@@ -19,12 +20,14 @@ public struct SkillGroupNodeView: View {
         size: CGFloat? = nil,
         theme: PathTheme = .standard,
         palette: AppPalette? = nil,
+        leafOpen: Bool = false,
         onTap: @escaping () -> Void = {}
     ) {
         self.position = position
         self.size = size
         self.theme = theme
         self.palette = palette
+        self.leafOpen = leafOpen
         self.onTap = onTap
     }
 
@@ -40,6 +43,7 @@ public struct SkillGroupNodeView: View {
             size: size,
             theme: theme,
             palette: p,
+            leafOpen: leafOpen,
             onTap: onTap,
             badge: {
                 Text("\(count)")
