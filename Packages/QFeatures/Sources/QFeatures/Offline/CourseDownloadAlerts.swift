@@ -109,17 +109,5 @@ extension CourseDownloadAlerts {
             coordinator: coordinator, center: SystemReminderCenter(),
             isActive: { UIApplication.shared.applicationState == .active })
     }
-
-    /// PLACEHOLDER until w2 lands the app-scoped coordinator: the app's coordinator on the device's course files.
-    public static func placeholderCoordinator() -> CourseDownloadCoordinator {
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSTemporaryDirectory())
-        let disk = FileContentStore(root: support.appendingPathComponent("content", isDirectory: true))
-        let downloader = CourseDownloader(cdn: CdnClient(baseURL: ContentCdn.defaultBaseURL), store: disk)
-        return CourseDownloadCoordinator(
-            runner: CourseDownloaderRunner(downloader: downloader),
-            jobs: UserDefaultsCourseDownloadJobStore(), choices: UserDefaultsDownloadChoiceStore(),
-            network: { currentNetworkKind() })
-    }
 }
 #endif

@@ -68,11 +68,14 @@ public struct PathServices: @unchecked Sendable {
     ///
     /// `flushQueue` is the app's single shared queue flush (`SharedOfflineQueue.flush`); no second queue is built here.
     /// Without one the Stow flow skips its pre-flush (the lesson submit already flushes).
+    /// With `storeFiles` (the app's background session, `BackgroundContentDownloads.shared`), the app-scoped course
+    /// downloads hand every file they keep to it, so they carry on while the app is suspended or terminated.
     public static func live(
         client: ApiClient, contentStore: ContentFileStore, cdnBaseURL: URL,
         flushQueue: (@Sendable (String) async -> Void)? = nil,
         completedStore: CompletedLessonsStore? = nil,
-        userId: @escaping @Sendable () async -> String? = { nil }
+        userId: @escaping @Sendable () async -> String? = { nil },
+        storeFiles: StoreFileDownloading? = nil
     ) -> PathServices {
         let reader = CourseContentReader(store: contentStore)
         let lessons = LessonRepository(client: client)
@@ -95,8 +98,12 @@ public struct PathServices: @unchecked Sendable {
         let choices = UserDefaultsDownloadChoiceStore()
         let updater = ContentUpdater(downloader: downloader, choices: choices)
         let offline = OfflineDownloads(downloader: downloader, choices: choices)
-        // The course downloads' runner; its sizer gives the size of what a job still has to fetch.
-        let runner = CourseDownloaderRunner(downloader: downloader, sizer: { job in
+        // The course downloads' runner, on the background session when there is one; its sizer gives the size of what
+        // a job still has to fetch.
+        let jobDownloader = storeFiles.map { files in
+            CourseDownloader(cdn: CdnClient(baseURL: cdnBaseURL), store: diskStore, fetcher: URLSessionContentFetcher(), files: files)
+        } ?? downloader
+        let runner = CourseDownloaderRunner(downloader: jobDownloader, sizer: { job in
             let current = reader.newestDownloaded(code: job.courseCode, below: job.version)
             return await offline.updateSize(course: job.course, current: current, currentUnitKey: job.plan.currentUnitKey)
         })

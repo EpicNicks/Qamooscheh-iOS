@@ -421,23 +421,3 @@ public final class CourseDownloadCoordinator: ObservableObject {
         statuses[job.courseCode] = status
     }
 }
-
-extension CourseDownloadCoordinator {
-    /// The app's coordinator: files on the background session `transfers`, jobs and choices in UserDefaults, the
-    /// system's connection.
-    public static func background(
-        transfers: BackgroundContentDownloads = .shared, cdnBaseURL: URL = ContentCdn.defaultBaseURL
-    ) -> CourseDownloadCoordinator {
-        let downloader = CourseDownloader(
-            cdn: CdnClient(baseURL: cdnBaseURL), store: BackgroundContentDownloads.appContentStore(),
-            fetcher: URLSessionContentFetcher(), files: transfers)
-        #if canImport(Network)
-        let network: @Sendable () -> NetworkKind = { SystemNetworkCost.shared.current() }
-        #else
-        let network: @Sendable () -> NetworkKind = { .unknown }
-        #endif
-        return CourseDownloadCoordinator(
-            runner: CourseDownloaderRunner(downloader: downloader),
-            jobs: UserDefaultsCourseDownloadJobStore(), choices: UserDefaultsDownloadChoiceStore(), network: network)
-    }
-}

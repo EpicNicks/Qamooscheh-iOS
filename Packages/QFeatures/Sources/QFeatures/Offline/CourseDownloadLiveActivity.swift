@@ -120,20 +120,5 @@ public final class CourseDownloadLiveActivity {
         case .awaitingApproval: return .other
         }
     }
-
-    // w4-live-activity STAND-IN: the app had no app-scoped coordinator on this branch's base. w2 creates the real one in
-    // QamooschehApp; its merge passes that to `observe` and deletes this.
-    public static func standInCoordinator() -> CourseDownloadCoordinator {
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSTemporaryDirectory())
-        let downloader = CourseDownloader(
-            cdn: CdnClient(baseURL: ContentCdn.defaultBaseURL),
-            store: FileContentStore(root: support.appendingPathComponent("content", isDirectory: true)))
-        return CourseDownloadCoordinator(
-            runner: CourseDownloaderRunner(downloader: downloader),
-            jobs: UserDefaultsCourseDownloadJobStore(),
-            choices: UserDefaultsDownloadChoiceStore(),
-            network: { currentNetworkKind() })
-    }
 }
 #endif
