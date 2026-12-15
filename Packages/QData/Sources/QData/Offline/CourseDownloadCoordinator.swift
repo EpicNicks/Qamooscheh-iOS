@@ -39,14 +39,17 @@ public struct CourseDownloaderRunner: CourseDownloadRunning {
         let manifest = try await downloader.manifest(
             courseCode: job.courseCode, version: job.version, manifestSha256: job.manifestSha256)
         let selection = job.plan.selection(unitIds: manifest.units.map { $0.id })
-        if let old = downloader.appliedSelection(courseCode: job.courseCode, version: job.version), old != selection {
+        // Only a version that may be in use is pruned: an update still coming in leaves every file where it is, so
+        // nothing the version in use plays is removed meanwhile.
+        if downloader.isUsable(courseCode: job.courseCode, version: job.version, manifestSha256: job.manifestSha256),
+           let old = downloader.appliedSelection(courseCode: job.courseCode, version: job.version), old != selection {
             // Units that left the window: their lessons and the recordings nothing in the window still plays.
             _ = try? await downloader.prune(
                 courseCode: job.courseCode, version: job.version, manifestSha256: job.manifestSha256, from: old, to: selection)
         }
         try await downloader.download(
             courseCode: job.courseCode, version: job.version, manifestSha256: job.manifestSha256,
-            selection: selection, onProgress: onProgress)
+            selection: selection, currentUnitId: job.plan.currentUnitKey, onProgress: onProgress)
     }
 }
 

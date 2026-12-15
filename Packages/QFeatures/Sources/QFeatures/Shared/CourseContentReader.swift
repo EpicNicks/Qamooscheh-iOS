@@ -101,12 +101,13 @@ public struct CourseContentReader: Sendable {
         return parts.count > root.count ? parts.joined(separator: "/") : nil
     }
 
-    /// True when every file of the pinned version is on disk.
+    /// True when the version can be used on this device: its base is on disk and, for an update of an older version on
+    /// the device, its download is whole (`DownloadedCourses.isDownloaded`).
     public func isDownloaded(_ course: CourseRef) -> Bool {
-        ContentStoreKeys.isComplete(store, courseCode: course.code, version: course.version, manifestSha256: course.manifestSha256)
+        DownloadedCourses.isDownloaded(course, store: store)
     }
 
-    /// The newest complete version of `code` below `version` on this device, or nil.
+    /// The newest usable version of `code` below `version` on this device, or nil.
     public func newestDownloaded(code: String, below version: Int) -> CourseRef? {
         DownloadedCourses.newest(code: code, below: version, store: store)
     }
