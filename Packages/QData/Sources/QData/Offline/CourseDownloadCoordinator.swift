@@ -90,7 +90,7 @@ public final class CourseDownloadCoordinator: ObservableObject {
     private let runner: CourseDownloadRunning
     private let jobs: CourseDownloadJobStore
     private let choices: DownloadChoiceStore
-    private let network: @Sendable () -> NetworkCost
+    private let network: @Sendable () -> NetworkKind
     private let now: @Sendable () -> TimeInterval
     private let sleep: @Sendable (TimeInterval) async throws -> Void
     private var runs: [String: Run] = [:]
@@ -113,7 +113,7 @@ public final class CourseDownloadCoordinator: ObservableObject {
         runner: CourseDownloadRunning,
         jobs: CourseDownloadJobStore,
         choices: DownloadChoiceStore,
-        network: @escaping @Sendable () -> NetworkCost,
+        network: @escaping @Sendable () -> NetworkKind,
         now: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
         sleep: @escaping @Sendable (TimeInterval) async throws -> Void = { seconds in
             try await Task.sleep(nanoseconds: UInt64(max(0, seconds) * 1_000_000_000))

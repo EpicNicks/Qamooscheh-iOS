@@ -99,7 +99,7 @@ final class CourseDownloadCoordinatorTests: XCTestCase {
         _ runner: FakeRunner,
         jobs: CourseDownloadJobStore = InMemoryCourseDownloadJobStore(),
         choices: DownloadChoiceStore = InMemoryDownloadChoiceStore(),
-        network: Box<NetworkCost> = Box(.unmetered),
+        network: Box<NetworkKind> = Box(.unmetered),
         clock: Box<TimeInterval> = Box(0),
         sleeps: Recorder<TimeInterval> = Recorder(),
         sleepGate: Gate? = nil
@@ -252,7 +252,7 @@ final class CourseDownloadCoordinatorTests: XCTestCase {
 
     @MainActor
     func testOfflineItWaitsForAConnection() async {
-        let network = Box<NetworkCost>(.offline)
+        let network = Box<NetworkKind>(.offline)
         let runner = FakeRunner()
         let downloads = coordinator(runner, network: network)
         downloads.enqueue(course, kind: .first, currentUnitKey: nil)
@@ -271,7 +271,7 @@ final class CourseDownloadCoordinatorTests: XCTestCase {
 
     @MainActor
     func testAnUpdateNobodyAgreedToWaitsForWiFi() async {
-        let network = Box<NetworkCost>(.metered)
+        let network = Box<NetworkKind>(.metered)
         let runner = FakeRunner()
         let downloads = coordinator(runner, network: network)
         downloads.enqueue(course, kind: .update, currentUnitKey: nil, unmeteredOnly: true)
