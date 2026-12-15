@@ -192,6 +192,40 @@ final class DownloadSizesTests: XCTestCase {
         XCTAssertNil(DownloadChoiceOptions.updateSizeLine(nil))
     }
 
+    func testUpdateAudioLeavesOutRecordingsAlreadyOnTheDevice() {
+        let info = DownloadSizingInfo(manifest: manifest(), voices: voices, currentIndex: 0)
+        let choice = OfflineDownloadChoice(text: .currentUnit, audio: .currentAndNextTwo, voices: ["a"])
+        // Units 1 to 3, voice a: 10 + 20 + 30 bytes if every recording had to be fetched.
+        XCTAssertEqual(DownloadChoiceOptions.updateSize(info, choice: choice), DownloadSize(bytes: 10_160))
+        // The window's lessons name only recordings the device holds: the text is unchanged and the audio is nothing.
+        let held = ["u1", "u2", "u3"].map { UnitRecordingCount(unitId: $0, voice: "a", total: 4, missing: 0) }
+        XCTAssertEqual(DownloadChoiceOptions.updateSize(info, choice: choice, recordings: held), DownloadSize(bytes: 10_100))
+        // One recording of unit 2 changed: only that share of the unit is counted.
+        var changed = held
+        changed[1].missing = 1
+        XCTAssertEqual(
+            DownloadChoiceOptions.updateSize(info, choice: choice, recordings: changed), DownloadSize(bytes: 10_105, approximate: true))
+        // Everything missing counts in full and stays exact.
+        let none = held.map { UnitRecordingCount(unitId: $0.unitId, voice: "a", total: 4, missing: 4) }
+        XCTAssertEqual(DownloadChoiceOptions.updateSize(info, choice: choice, recordings: none), DownloadSize(bytes: 10_160))
+    }
+
+    func testUpdateAudioCountsOnlyTickedVoicesAndFallsBackToAnApproximateEstimate() {
+        let info = DownloadSizingInfo(manifest: manifest(), voices: voices, currentIndex: 0)
+        let choice = OfflineDownloadChoice(text: .currentUnit, audio: .currentUnit, voices: ["a", "b"])
+        let counts = [
+            UnitRecordingCount(unitId: "u1", voice: "a", total: 2, missing: 0),
+            UnitRecordingCount(unitId: "u1", voice: "b", total: 2, missing: 2),
+        ]
+        XCTAssertEqual(DownloadChoiceOptions.updateSize(info, choice: choice, recordings: counts), DownloadSize(bytes: 10_101))
+        // The lessons couldn't be read: the unit's audioBytes, marked approximate.
+        XCTAssertEqual(
+            DownloadChoiceOptions.updateSize(info, choice: choice, estimated: true), DownloadSize(bytes: 10_111, approximate: true))
+        // A manifest without sizes still has no figure.
+        XCTAssertNil(DownloadChoiceOptions.updateSize(
+            DownloadSizingInfo(manifest: manifest(sized: false), voices: voices), choice: choice, recordings: counts, estimated: true))
+    }
+
     // MARK: Policy and storage
 
     func testUpdatesDownloadSilentlyOnWiFiOnly() {

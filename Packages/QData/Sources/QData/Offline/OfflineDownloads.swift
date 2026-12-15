@@ -80,15 +80,23 @@ public enum DownloadChoiceOptions {
 
     /// The size of downloading a new version under the saved choice: its text (indexes and the window's units, or the
     /// whole course) plus the chosen recordings. Recordings already on the device can't be told apart before the new
-    /// version's lessons are read, so they are counted (an overstatement). Nil when the version has no sizes.
-    public static func updateSize(_ info: DownloadSizingInfo, choice: OfflineDownloadChoice?) -> DownloadSize? {
+    /// version's lessons are read. With `recordings` (counted from the new version's lessons) the window's audio leaves
+    /// out what is on the device; without them it is an overstatement, marked approximate when `estimated`. Nil when the
+    /// version has no sizes.
+    public static func updateSize(
+        _ info: DownloadSizingInfo, choice: OfflineDownloadChoice?, recordings: [UnitRecordingCount]? = nil, estimated: Bool = false
+    ) -> DownloadSize? {
         let text = DownloadSizes.text(
             manifest: info.manifest, scope: choice?.text ?? .currentUnit, currentIndex: info.currentIndex, onDevice: info.onDevice)
         var audio: DownloadSize? = DownloadSize(bytes: 0)
         if let scope = choice?.audio, let voices = choice?.voices, !voices.isEmpty {
             audio = DownloadSizes.audio(
                 manifest: info.manifest, voices: info.voices, ticked: voices, scope: scope,
-                currentIndex: info.currentIndex, onDevice: info.onDevice)
+                currentIndex: info.currentIndex, onDevice: info.onDevice, recordings: recordings)
+            if estimated, recordings == nil, scope != .wholeCourse, var size = audio, size.bytes > 0 {
+                size.approximate = true
+                audio = size
+            }
         }
         return DownloadSizes.sum(text, audio)
     }
@@ -191,6 +199,20 @@ public actor OfflineDownloads {
         }
         let index = DownloadWindow.currentIndex(unitKey: currentUnitKey, unitIds: manifest.units.map { $0.id })
         let info = DownloadSizingInfo(manifest: manifest, voices: voices ?? [], currentIndex: index)
-        return DownloadChoiceOptions.updateSize(info, choice: choices.choice(courseCode: course.code))
+        let choice = choices.choice(courseCode: course.code)
+        var recordings: [UnitRecordingCount]?
+        var estimated = false
+        if let scope = choice?.audio, scope != .wholeCourse, let picked = choice?.voices, !picked.isEmpty {
+            // The new version's lessons name the recordings, so the ones already on the device can be left out.
+            let window = DownloadWindow.unitIndices(scope: scope, currentIndex: index, unitCount: manifest.units.count)
+            do {
+                recordings = try await downloader.recordingCounts(
+                    courseCode: course.code, version: course.version, manifest: manifest,
+                    units: window.map { manifest.units[$0].id }, voices: picked, courseHasVoices: !(voices ?? []).isEmpty)
+            } catch {
+                estimated = true
+            }
+        }
+        return DownloadChoiceOptions.updateSize(info, choice: choice, recordings: recordings, estimated: estimated)
     }
 }
