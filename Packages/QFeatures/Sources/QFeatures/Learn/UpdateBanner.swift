@@ -61,10 +61,8 @@ public struct UpdateBannerView: View {
                         .foregroundColor(Color(argb: p.danger))
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                if let fraction = state.fraction {
-                    ProgressView(value: fraction)
-                        .accentColor(Color(argb: p.primary))
-                } else if state.isBusy {
+                // The download's progress bar is the tabs' banner's (CourseDownloadBanner); this one only shows it is busy.
+                if state.isBusy {
                     ProgressView()
                 } else if checking {
                     HStack(spacing: Spacing.standard.s2) {

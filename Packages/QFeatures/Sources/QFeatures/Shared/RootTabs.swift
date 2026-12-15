@@ -33,10 +33,11 @@ public struct LearnTab: View {
                 navigator: AppPathNavigator(startLesson: startLesson, push: { path.append($0) }),
                 stowFlow: host.stowFlow,
                 stowReminder: host.stowReminder,
-                onRetryDownload: { host.retryDownload() },
+                onDownloadAction: { host.downloadAction($0) },
                 onPickCourse: openSwitcher,
                 onUpdate: { Task { await host.openRollForward() } },
                 onConfirmUpdate: { _ = host.confirmRollForward() })
+                .courseDownloadBanner(shell)
                 .navigationTitle("Learn")
                 .navigationDestination(for: AppRoute.self) { route in
                     AppRouteDestination(route: route, shell: shell, path: $path)
@@ -61,6 +62,9 @@ public struct LearnTab: View {
         }
         .onReceive(shell.$bootstrap.compactMap { $0 }) { bootstrap in
             Task { await host.bootstrapChanged(bootstrap) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: CourseUpdateReview.notification)) { _ in
+            host.reviewUpdate()
         }
         .onReceive(NotificationCenter.default.publisher(for: ReaderCompletionRefresh.notification)) { _ in
             Task { await shell.refresh() }
@@ -95,6 +99,7 @@ public struct LibraryTab: View {
                 NavigationLink(value: route) { Text(route.title) }
                     .frame(minHeight: 44)
             }
+            .courseDownloadBanner(shell)
             .navigationTitle("Library")
             .navigationDestination(for: AppRoute.self) { route in
                 AppRouteDestination(route: route, shell: shell, path: $path)
@@ -140,6 +145,7 @@ public struct ReviewTab: View {
             .onReceive(NotificationCenter.default.publisher(for: LessonSubmitRefresh.notification)) { _ in
                 Task { await roughSpots.refresh() }
             }
+            .courseDownloadBanner(shell)
             .navigationTitle("Review")
             .navigationDestination(for: AppRoute.self) { route in
                 AppRouteDestination(route: route, shell: shell, path: $path)
@@ -159,6 +165,7 @@ public struct LeaguesTab: View {
     public var body: some View {
         NavigationStack {
             LeaguesView(model: shell.leagues)
+                .courseDownloadBanner(shell)
         }
     }
 }
@@ -179,6 +186,7 @@ public struct ProfileTab: View {
                 links: AppRoute.profileLinks.map { route in
                     ProfileLink(route.title) { path.append(route) }
                 })
+                .courseDownloadBanner(shell)
                 .navigationDestination(for: AppRoute.self) { route in
                     AppRouteDestination(route: route, shell: shell, path: $path)
                 }
