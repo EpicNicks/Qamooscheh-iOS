@@ -107,6 +107,8 @@ final class UnitCheckpointTests: XCTestCase {
         serve(files())
         try await download(makeDownloader(store), .base)
         XCTAssertFalse(DownloadedCourses.isDownloaded(course, store: store))
+        XCTAssertNil(try store.read(ContentStoreKeys.selectionMarker(courseCode: "fa", version: 3)),
+                     "an update's base alone records no selection, which would count as whole")
     }
 
     func testAFirstDownloadIsInUseOnceItsBaseIsIn() async throws {
@@ -244,6 +246,7 @@ final class UnitCheckpointTests: XCTestCase {
         // An earlier pass recorded the base alone: the update is not in use yet.
         try await download(downloader, DownloadSelection(text: .units(["u1"])))
         try store.remove(ContentStoreKeys.usableMarker(courseCode: "fa", version: 3))
+        try store.remove(ContentStoreKeys.selectionMarker(courseCode: "fa", version: 3))
         XCTAssertFalse(downloader.isUsable(courseCode: "fa", version: 3, manifestSha256: course.manifestSha256))
 
         serve(files())
@@ -255,4 +258,37 @@ final class UnitCheckpointTests: XCTestCase {
         XCTAssertTrue(DownloadedCourses.isDownloaded(course, store: store))
     }
 
+    // MARK: A checkpoint records which plan picked its recordings
+
+    func testACheckpointCoversOnlyTheSameKindOfAudioPlan() {
+        let whole = UnitCheckpoint(text: true, voices: ["v1"], wholeAudio: true, keys: [])
+        XCTAssertTrue(whole.covers(text: true, voices: ["v1"], wholeAudio: true))
+        XCTAssertFalse(whole.covers(text: true, voices: ["v1"], wholeAudio: false))
+        let window = UnitCheckpoint(text: true, voices: ["v1"], wholeAudio: false, keys: [])
+        XCTAssertFalse(window.covers(text: true, voices: ["v1"], wholeAudio: true))
+        let older = UnitCheckpoint(text: true, voices: ["v1"], wholeAudio: nil, keys: [])
+        XCTAssertFalse(older.covers(text: true, voices: ["v1"], wholeAudio: false), "a checkpoint without the plan kind is checked file by file")
+        XCTAssertTrue(older.covers(text: true, voices: [], wholeAudio: nil), "lessons alone need no plan kind")
+    }
+
+    func testAWholeCourseCheckpointDoesNotStandInForAWindowPlan() async throws {
+        let store = InMemoryContentStore()
+        var served = files()
+        // Unit 1's lesson introduces a word whose recording only a window plan fetches.
+        let word = "/audio/\(sha("w1")).mp3"
+        served["/course/fa/v3/lexemes.json"] = "{\"w1\":{\"audio\":{\"v1\":[\"../../..\(word)\"]}}}"
+        served["/course/fa/v3/skills/s1.json"] =
+            "{\"newLexemes\":[\"w1\"],\"exercises\":[{\"promptAudio\":{\"v1\":[\"../../../audio/\(sha("r1")).mp3\"]}}]}"
+        served[word] = "w1"
+        serve(served)
+        let downloader = makeDownloader(store)
+        try await download(downloader, DownloadSelection(text: .units(["u1"]), audio: .whole, voices: ["v1"]))
+        XCTAssertEqual(try checkpoint(store, "u1")?.wholeAudio, true)
+        XCTAssertFalse(store.keys.contains(String(word.dropFirst())))
+
+        serve(served)
+        try await download(downloader, DownloadSelection(text: .units(["u1"]), audio: .units(["u1"]), voices: ["v1"]))
+        XCTAssertTrue(store.keys.contains(String(word.dropFirst())), "the window plan fetched the word recording")
+        XCTAssertEqual(try checkpoint(store, "u1")?.wholeAudio, false)
+    }
 }

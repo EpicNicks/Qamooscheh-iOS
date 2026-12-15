@@ -39,4 +39,17 @@ final class DownloadedCoursesTests: XCTestCase {
         try ContentStoreKeys.markUsable(store, courseCode: "fa", version: 3, manifestSha256: "other")
         XCTAssertFalse(DownloadedCourses.isDownloaded(CourseRef(code: "fa", version: 3, manifestSha256: "sha3"), store: store))
     }
+    func testAVersionMadeWholeBeforeTheUsableMarkerStaysInUse() throws {
+        let store = InMemoryContentStore()
+        try ContentStoreKeys.markComplete(store, courseCode: "fa", version: 1, manifestSha256: "sha1")
+        try ContentStoreKeys.markComplete(store, courseCode: "fa", version: 2, manifestSha256: "sha2")
+        // An older app recorded v2's selection but knew no `.usable`.
+        let selection = DownloadSelection(text: .units(["u1"]))
+        try store.write(try JSONEncoder().encode(selection), to: ContentStoreKeys.selectionMarker(courseCode: "fa", version: 2))
+        let pin = CourseRef(code: "fa", version: 2, manifestSha256: "sha2")
+        XCTAssertTrue(DownloadedCourses.isDownloaded(pin, store: store))
+        XCTAssertEqual(DownloadedCourses.contentCourse(pin, store: store), pin)
+        let next = CourseRef(code: "fa", version: 3, manifestSha256: "sha3")
+        XCTAssertEqual(DownloadedCourses.contentCourse(next, store: store), pin)
+    }
 }

@@ -153,11 +153,15 @@ public struct CourseDownloader: Sendable {
         }
         try Task.checkCancellation()
         try failures.throwIfAny()
-        let marker = try JSONEncoder().encode(selection)
-        try store.write(marker, to: ContentStoreKeys.selectionMarker(courseCode: courseCode, version: version))
         // A real plan always names at least the current unit; `.base` alone is a caller that doesn't know the plan yet.
-        if selection != .base || loaded.manifest.units.isEmpty {
+        let wholePlan = selection != .base || loaded.manifest.units.isEmpty
+        if wholePlan {
             try ContentStoreKeys.markUsable(store, courseCode: courseCode, version: version, manifestSha256: manifestSha256)
+        }
+        // `.selection` counts as usable (versions recorded before `.usable`), so an update's base alone records none.
+        if wholePlan || isUsable(courseCode: courseCode, version: version, manifestSha256: manifestSha256) {
+            let marker = try JSONEncoder().encode(selection)
+            try store.write(marker, to: ContentStoreKeys.selectionMarker(courseCode: courseCode, version: version))
         }
     }
 
@@ -171,9 +175,10 @@ public struct CourseDownloader: Sendable {
         let wantAudio = audioPlan != nil && selection.audio.contains(unit.id)
         guard wantText || wantAudio else { return }
         let voices = wantAudio ? selection.voices : []
+        let wholeAudio: Bool? = wantAudio ? audioPlan?.whole : nil
         let checkpointKey = ContentStoreKeys.unitCheckpoint(courseCode: context.courseCode, version: context.version, unitId: unit.id)
         if let data = try? store.read(checkpointKey), let checkpoint = try? JSONDecoder().decode(UnitCheckpoint.self, from: data),
-           checkpoint.covers(text: wantText, voices: voices), checkpoint.keys.allSatisfy({ store.exists($0) }) {
+           checkpoint.covers(text: wantText, voices: voices, wholeAudio: wholeAudio), checkpoint.keys.allSatisfy({ store.exists($0) }) {
             tracker.skipped(checkpoint.keys.count)
             return
         }
@@ -199,7 +204,7 @@ public struct CourseDownloader: Sendable {
         }
         try Task.checkCancellation()
         guard whole else { return }
-        let checkpoint = UnitCheckpoint(text: wantText, voices: voices, keys: uniquePaths(keys))
+        let checkpoint = UnitCheckpoint(text: wantText, voices: voices, wholeAudio: wholeAudio, keys: uniquePaths(keys))
         try store.write(try JSONEncoder().encode(checkpoint), to: checkpointKey)
     }
 
@@ -653,12 +658,20 @@ struct UnitCheckpoint: Codable, Equatable, Sendable {
     var text: Bool
     /// The selection's voices when the unit's recordings were asked; empty when they weren't.
     var voices: [String]
+    /// Which plan picked the recordings, when they were asked: true for a whole-course plan (each lesson's exercise
+    /// recordings), false for a window plan (those plus the word recordings of the lexemes the unit introduces). Nil
+    /// when no recordings were asked (or in a checkpoint written before this was recorded).
+    var wholeAudio: Bool?
     var keys: [String]
 
-    /// Whether this checkpoint holds what is asked now: the lessons when they are, and recordings in the same voices.
-    func covers(text wanted: Bool, voices wantedVoices: [String]) -> Bool {
+    /// Whether this checkpoint holds what is asked now: the lessons when they are, and recordings in the same voices
+    /// picked by the same kind of plan, so a whole-course unit never stands in for a window unit or the other way round.
+    func covers(text wanted: Bool, voices wantedVoices: [String], wholeAudio wantedWhole: Bool?) -> Bool {
         if wanted && !text { return false }
-        if !wantedVoices.isEmpty && Set(voices) != Set(wantedVoices) { return false }
+        if !wantedVoices.isEmpty {
+            if Set(voices) != Set(wantedVoices) { return false }
+            guard let wholeAudio, let wantedWhole, wholeAudio == wantedWhole else { return false }
+        }
         return true
     }
 }
