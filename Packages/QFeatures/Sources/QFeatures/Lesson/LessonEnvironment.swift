@@ -270,8 +270,11 @@ public struct LessonEnvironment {
         let completedLessons = CompletedLessonsStore(store: FileContentStore(root: support.appendingPathComponent("content", isDirectory: true)))
         let checkpoints = CheckpointRepository(client: client)
         let reports = ExerciseReportRepository(client: client)
-        let recordingFiles = FileContentStore(root: support.appendingPathComponent("content", isDirectory: true))
-        let recordingPlayer: RecordingPlaying? = StoreRecordingPlayer(read: { key in try? recordingFiles.read(key) })
+        // Recordings outside the downloaded course audio come from the CDN when online.
+        let recordingFiles = RemoteContentStore(
+            disk: FileContentStore(root: support.appendingPathComponent("content", isDirectory: true)), cdnBaseURL: ContentCdn.defaultBaseURL)
+        let recordingPlayer: RecordingPlaying? = StoreRecordingPlayer(
+            read: { key in try? recordingFiles.read(key) }, fetch: { key in await recordingFiles.fetch(key) })
         return LessonEnvironment(
             loader: loader,
             userId: { await store.load()?.userId },

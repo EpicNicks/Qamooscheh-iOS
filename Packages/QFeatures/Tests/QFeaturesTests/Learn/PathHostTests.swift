@@ -45,7 +45,10 @@ private final class Calls: @unchecked Sendable {
     var previews: [String] = []
 }
 
-private func services(downloaded: Bool = true, downloadFails: Bool = false, calls: Calls = Calls()) -> PathServices {
+private func services(
+    downloaded: Bool = true, downloadFails: Bool = false, calls: Calls = Calls(),
+    older: CourseRef? = nil, network: NetworkKind = .unknown
+) -> PathServices {
     PathServices(
         repository: StubRepo(),
         themeIndex: { _ in nil },
@@ -61,7 +64,9 @@ private func services(downloaded: Bool = true, downloadFails: Bool = false, call
             return RollForwardPreviewResponse(
                 courseCode: code, fromVersion: 3, toVersion: version, manifestSha256: "m", clamped: false, unitClamped: false, lessonClamped: false)
         },
-        applyUpdate: { _, _, _ in bootstrap() })
+        applyUpdate: { _, _, _ in bootstrap() },
+        newestDownloaded: { _, _ in older },
+        network: { network })
 }
 
 @MainActor
@@ -133,6 +138,46 @@ final class PathHostTests: XCTestCase {
         try await Task.sleep(nanoseconds: 100_000_000)
         XCTAssertEqual(calls.downloads, PathHostModel.maxUnverifiedDownloads)
         XCTAssertEqual(host.download, .failed)
+    }
+
+    func testAnUpdateOnMobileDataAsksFirstAndKeepsTheOlderVersion() async throws {
+        let calls = Calls()
+        let older = CourseRef(code: "ja", version: 2, manifestSha256: "w")
+        let host = makeHost(services(downloaded: false, calls: calls, older: older, network: .metered))
+        await host.bootstrapChanged(bootstrap())
+        XCTAssertEqual(host.updateConsent?.course, course)
+        XCTAssertNil(host.download, "the path stays on the older version, no download screen")
+        XCTAssertEqual(host.path.state.status, .ready)
+        try await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(calls.downloads, 0)
+
+        host.declineUpdateDownload()
+        XCTAssertNil(host.updateConsent)
+        await host.bootstrapChanged(bootstrap())
+        XCTAssertNil(host.updateConsent, "Not now holds until the next launch")
+    }
+
+    func testAcceptingTheUpdatePromptDownloadsInTheBackground() async throws {
+        let calls = Calls()
+        let older = CourseRef(code: "ja", version: 2, manifestSha256: "w")
+        let host = makeHost(services(downloaded: false, calls: calls, older: older, network: .metered))
+        await host.bootstrapChanged(bootstrap())
+        host.acceptUpdateDownload()
+        for _ in 0..<200 where calls.downloads == 0 { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(calls.downloads, 1)
+        XCTAssertNil(host.updateConsent)
+        XCTAssertNil(host.download)
+    }
+
+    func testAnUpdateOnWiFiDownloadsWithoutAsking() async throws {
+        let calls = Calls()
+        let older = CourseRef(code: "ja", version: 2, manifestSha256: "w")
+        let host = makeHost(services(downloaded: false, calls: calls, older: older, network: .unmetered))
+        await host.bootstrapChanged(bootstrap())
+        XCTAssertNil(host.updateConsent)
+        for _ in 0..<200 where calls.downloads == 0 { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(calls.downloads, 1)
+        XCTAssertNil(host.download)
     }
 
     func testOpenRollForwardNeedsAnActiveCourse() async {

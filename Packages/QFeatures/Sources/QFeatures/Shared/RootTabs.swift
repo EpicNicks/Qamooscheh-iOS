@@ -46,6 +46,18 @@ public struct LearnTab: View {
                         CourseSwitcherView(model: model)
                     }
                 }
+                // The download modals at a course's first open on this device; the path stays usable behind them.
+                .sheet(item: $host.choicePrompt, onDismiss: { host.choicePromptDismissed() }) { model in
+                    DownloadChoiceSheet(model: model, onDone: { host.closeChoicePrompt() })
+                }
+                .alert(
+                    host.updateConsent?.title ?? "",
+                    isPresented: Binding(get: { host.updateConsent != nil }, set: { if !$0 { host.declineUpdateDownload() } }),
+                    actions: {
+                        Button(UpdateDownloadConsent.download) { host.acceptUpdateDownload() }
+                        Button(UpdateDownloadConsent.notNow, role: .cancel) { host.declineUpdateDownload() }
+                    },
+                    message: { Text(host.updateConsent?.message ?? "") })
         }
         .onReceive(shell.$bootstrap.compactMap { $0 }) { bootstrap in
             Task { await host.bootstrapChanged(bootstrap) }
@@ -359,7 +371,7 @@ struct SettingsDestination: View {
     var body: some View {
         Group {
             if let model = model {
-                SettingsView(model: model, onOpenHelp: onOpenHelp)
+                SettingsView(model: model, onOpenHelp: onOpenHelp, downloads: shell.downloadChoices())
             } else if unavailable {
                 Text("Pick a course to open settings.")
                     .font(.callout)

@@ -3,6 +3,7 @@ import SwiftUI
 import QModel
 import QDomain
 import QNetwork
+import QData
 
 /// The signed-in app's shared state: the models behind each tab, the active course, and the numbers the Path header shows.
 /// With no `app` (previews, snapshot tests) every model is built without a service and shows its empty state.
@@ -228,6 +229,18 @@ public final class SignedInShell: ObservableObject {
         return app.makeSettingsModel(
             userId: user, course: pinned, accountName: profile.form?.displayName,
             afterSignOut: { await MainActor.run { after() } })
+    }
+
+    /// What Settings' Downloads section needs for the active course; nil without a course or offline downloads.
+    public func downloadChoices() -> DownloadChoiceContext? {
+        guard let app = app, let offline = app.path?.offline, let course = course else { return nil }
+        let code = course.code
+        return DownloadChoiceContext(
+            offline: offline, course: course, currentUnitKey: bootstrap?.position?.unitKey,
+            preferredVoice: {
+                guard let uid = await app.currentUserId() else { return nil }
+                return await app.makePrefsSync(uid, code).prefs?.preferredVoice
+            })
     }
 
     /// Stops a playing voice sample; call when Settings is left.

@@ -73,11 +73,17 @@ final class JourneyTransitionTests: XCTestCase {
         XCTAssertNil(diffPathProgress(before: before, after: after, completedSkillKey: "d1"))
     }
 
+    func testAKeyThatNeverCompletedIsNil() {
+        let before = path(at: "a1", unit: "u1", done: [])
+        let after = path(at: "b1", unit: "u1", done: ["a1"])
+        XCTAssertNil(diffPathProgress(before: before, after: after, completedSkillKey: "zz"))
+    }
+
     @MainActor
     func testReduceMotionPlaysNothing() async {
         final class Spy: JourneyAnimator {
             var calls: [String] = []
-            func drawEdges(_ edges: [JourneyEdge]) async { calls.append("edges") }
+            func drawEdges(_ edges: [JourneyEdge], storyKeys: [String]) async { calls.append("edges") }
             func playUnlock(_ skillKeys: [String]) async { calls.append("unlock") }
         }
         let transition = JourneyTransition(completedSkillKey: "a1", edges: [JourneyEdge(from: "a1", to: "b1")], unlockedSkillKeys: ["b1"])

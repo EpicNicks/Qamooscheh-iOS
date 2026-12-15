@@ -91,16 +91,19 @@ final class CourseDownloaderTests: XCTestCase {
             "course/fa/v3/units/u1.json", "course/fa/v3/lexemes.json", "course/fa/v3/verbs.json",
             "course/fa/v3/themes.json", "course/fa/v3/audio.json", "course/fa/v3/skills/s1.json",
             "course/fa/v3/lessons/l1.json", "audio/\(audio).mp3", "audio/\(variant).mp3",
-            "course/fa/v3/.complete", "course/fa/v3/manifest.json",
+            "course/fa/v3/.complete", "course/fa/v3/manifest.json", "course/fa/v3/.selection",
         ]
     }
 
-    func testHappyPathStoresEveryFileAndMarksComplete() async throws {
+    /// Every unit, the theme lessons and voice v1: what the old whole-course download held.
+    private let whole = DownloadSelection(text: .whole, audio: .whole, voices: ["v1"])
+
+    func testWholeCourseStoresEveryFileAndMarksComplete() async throws {
         serve(fixture())
         let store = InMemoryContentStore()
         let log = ProgressLog()
         let downloader = makeDownloader(store)
-        try await downloader.download(courseCode: "fa", version: 3, manifestSha256: manifestSha) { log.record($0) }
+        try await downloader.download(courseCode: "fa", version: 3, manifestSha256: manifestSha, selection: whole) { log.record($0) }
 
         XCTAssertEqual(store.keys, expectedKeys(audioSha, variantSha))
         XCTAssertTrue(downloader.isComplete(courseCode: "fa", version: 3, manifestSha256: manifestSha))
@@ -113,7 +116,7 @@ final class CourseDownloaderTests: XCTestCase {
     func testProgressIsMonotonic() async throws {
         serve(fixture())
         let log = ProgressLog()
-        try await makeDownloader(InMemoryContentStore()).download(courseCode: "fa", version: 3, manifestSha256: manifestSha) { log.record($0) }
+        try await makeDownloader(InMemoryContentStore()).download(courseCode: "fa", version: 3, manifestSha256: manifestSha, selection: whole) { log.record($0) }
 
         let events = log.all
         XCTAssertFalse(events.isEmpty)
@@ -126,49 +129,52 @@ final class CourseDownloaderTests: XCTestCase {
         }
     }
 
-    func testHashMismatchDiscardsFileAndFailsWithoutMarkingComplete() async throws {
+    func testHashMismatchDiscardsFileAndFailsWithoutRecordingTheSelection() async throws {
         var files = fixture()
         files["/audio/\(audioSha).mp3"] = "tampered"
         serve(files)
         let store = InMemoryContentStore()
         let downloader = makeDownloader(store)
         do {
-            try await downloader.download(courseCode: "fa", version: 3, manifestSha256: manifestSha)
+            try await downloader.download(courseCode: "fa", version: 3, manifestSha256: manifestSha, selection: whole)
             XCTFail("expected hash mismatch")
         } catch let error as FileHashMismatchError {
             XCTAssertEqual(error.path, "audio/\(audioSha).mp3")
             XCTAssertEqual(error.expected, audioSha)
         }
         XCTAssertFalse(store.keys.contains("audio/\(audioSha).mp3"))
-        XCTAssertFalse(downloader.isComplete(courseCode: "fa", version: 3, manifestSha256: manifestSha))
+        // The base verified, so the version opens; the audio choice is retried on the next sync.
+        XCTAssertTrue(downloader.isComplete(courseCode: "fa", version: 3, manifestSha256: manifestSha))
+        XCTAssertNil(downloader.appliedSelection(courseCode: "fa", version: 3))
     }
 
     func testResumeSkipsFilesAlreadyPresentAndVerified() async throws {
         serve(fixture())
         let store = InMemoryContentStore()
-        try await makeDownloader(store).download(courseCode: "fa", version: 3, manifestSha256: manifestSha)
+        try await makeDownloader(store).download(courseCode: "fa", version: 3, manifestSha256: manifestSha, selection: whole)
         try store.remove("course/fa/v3/.complete")
 
         serve(fixture())
-        try await makeDownloader(store).download(courseCode: "fa", version: 3, manifestSha256: manifestSha)
+        try await makeDownloader(store).download(courseCode: "fa", version: 3, manifestSha256: manifestSha, selection: whole)
 
+        // The stored manifest still verifies against the hash, so nothing is fetched.
         let paths = StubURLProtocol.requests.compactMap { $0.url?.path }
-        XCTAssertEqual(paths, ["/course/fa/v3/manifest.json"])
+        XCTAssertEqual(paths, [])
         XCTAssertTrue(store.keys.contains("course/fa/v3/.complete"))
     }
 
     func testResumeRefetchesCorruptAudioOnly() async throws {
         serve(fixture())
         let store = InMemoryContentStore()
-        try await makeDownloader(store).download(courseCode: "fa", version: 3, manifestSha256: manifestSha)
+        try await makeDownloader(store).download(courseCode: "fa", version: 3, manifestSha256: manifestSha, selection: whole)
         try store.remove("course/fa/v3/.complete")
         try store.write(Data("junk".utf8), to: "audio/\(audioSha).mp3")
 
         serve(fixture())
-        try await makeDownloader(store).download(courseCode: "fa", version: 3, manifestSha256: manifestSha)
+        try await makeDownloader(store).download(courseCode: "fa", version: 3, manifestSha256: manifestSha, selection: whole)
 
         let paths = StubURLProtocol.requests.compactMap { $0.url?.path }
-        XCTAssertEqual(Set(paths), ["/course/fa/v3/manifest.json", "/audio/\(audioSha).mp3"])
+        XCTAssertEqual(Set(paths), ["/audio/\(audioSha).mp3"])
         XCTAssertEqual(try store.read("audio/\(audioSha).mp3"), Data(audioBody.utf8))
     }
 
@@ -176,10 +182,100 @@ final class CourseDownloaderTests: XCTestCase {
         serve(fixture())
         let store = InMemoryContentStore()
         let downloader = makeDownloader(store)
-        try await downloader.download(courseCode: "fa", version: 3, manifestSha256: manifestSha)
+        try await downloader.download(courseCode: "fa", version: 3, manifestSha256: manifestSha, selection: whole)
         serve(fixture())
-        try await downloader.download(courseCode: "fa", version: 3, manifestSha256: manifestSha)
+        try await downloader.download(courseCode: "fa", version: 3, manifestSha256: manifestSha, selection: whole)
         XCTAssertTrue(StubURLProtocol.requests.isEmpty)
+    }
+
+    func testBaseHoldsManifestIndexesAndEveryUnitButNoLessonsOrAudio() async throws {
+        serve(fixture())
+        let store = InMemoryContentStore()
+        let downloader = makeDownloader(store)
+        try await downloader.download(courseCode: "fa", version: 3, manifestSha256: manifestSha)
+        XCTAssertEqual(store.keys, [
+            "course/fa/v3/units/u1.json", "course/fa/v3/lexemes.json", "course/fa/v3/verbs.json",
+            "course/fa/v3/themes.json", "course/fa/v3/audio.json", "course/fa/v3/manifest.json",
+            "course/fa/v3/.complete", "course/fa/v3/.selection",
+        ])
+        XCTAssertTrue(downloader.isComplete(courseCode: "fa", version: 3, manifestSha256: manifestSha))
+        XCTAssertEqual(downloader.appliedSelection(courseCode: "fa", version: 3), .base)
+    }
+
+    func testUnitTextWithoutAudioTakesOnlyThatUnitsLessons() async throws {
+        serve(fixture())
+        let store = InMemoryContentStore()
+        try await makeDownloader(store).download(
+            courseCode: "fa", version: 3, manifestSha256: manifestSha, selection: DownloadSelection(text: .units(["u1"])))
+        XCTAssertTrue(store.keys.contains("course/fa/v3/skills/s1.json"))
+        XCTAssertFalse(store.keys.contains("course/fa/v3/lessons/l1.json"))
+        XCTAssertFalse(store.keys.contains { $0.hasPrefix("audio/") })
+    }
+
+    func testUnitAudioTakesTheTickedVoicesRecordingsOfThatUnit() async throws {
+        let other = "audio-other-voice"
+        let otherSha = Sha256.hex(Data(other.utf8))
+        var files = fixture()
+        files["/course/fa/v3/skills/s1.json"] = "{\"exercises\":[{\"answerVariantAudio\":[{\"v1\":[\"../../../audio/\(variantSha).mp3\"],\"v2\":[\"../../../audio/\(otherSha).mp3\"]}]}]}"
+        files["/audio/\(otherSha).mp3"] = other
+        files["/course/fa/v3/audio.json"] = "{\"voices\":[{\"id\":\"v1\",\"name\":\"V\"},{\"id\":\"v2\",\"name\":\"W\"}],\"phrases\":[]}"
+        serve(files)
+        let store = InMemoryContentStore()
+        try await makeDownloader(store).download(
+            courseCode: "fa", version: 3, manifestSha256: manifestSha,
+            selection: DownloadSelection(text: .units(["u1"]), audio: .units(["u1"]), voices: ["v1"]))
+        XCTAssertTrue(store.keys.contains("audio/\(variantSha).mp3"))
+        XCTAssertFalse(store.keys.contains("audio/\(otherSha).mp3"))
+    }
+
+    func testPruneRemovesWhatLeftTheSelectionAndKeepsTheBase() async throws {
+        serve(fixture())
+        let store = InMemoryContentStore()
+        let downloader = makeDownloader(store)
+        let window = DownloadSelection(text: .units(["u1"]), audio: .units(["u1"]), voices: ["v1"])
+        try await downloader.download(courseCode: "fa", version: 3, manifestSha256: manifestSha, selection: window)
+        XCTAssertTrue(store.keys.contains("course/fa/v3/skills/s1.json"))
+        XCTAssertTrue(store.keys.contains("audio/\(variantSha).mp3"))
+
+        let removed = try await downloader.prune(
+            courseCode: "fa", version: 3, manifestSha256: manifestSha, from: window, to: .base)
+        XCTAssertEqual(removed, ["course/fa/v3/skills/s1.json", "audio/\(variantSha).mp3"])
+        XCTAssertFalse(store.keys.contains("course/fa/v3/skills/s1.json"))
+        XCTAssertTrue(store.keys.contains("course/fa/v3/units/u1.json"))
+        XCTAssertTrue(store.keys.contains("course/fa/v3/audio.json"))
+    }
+
+    func testPruneKeepsARecordingTheNewSelectionStillPlays() async throws {
+        serve(fixture())
+        let store = InMemoryContentStore()
+        let downloader = makeDownloader(store)
+        let withAudio = DownloadSelection(text: .units(["u1"]), audio: .units(["u1"]), voices: ["v1"])
+        try await downloader.download(courseCode: "fa", version: 3, manifestSha256: manifestSha, selection: withAudio)
+        // Dropping the unit's text but keeping its audio keeps the shared recording.
+        let audioOnly = DownloadSelection(text: .nothing, audio: .units(["u1"]), voices: ["v1"])
+        let removed = try await downloader.prune(
+            courseCode: "fa", version: 3, manifestSha256: manifestSha, from: withAudio, to: audioOnly)
+        XCTAssertEqual(removed, ["course/fa/v3/skills/s1.json"])
+        XCTAssertTrue(store.keys.contains("audio/\(variantSha).mp3"))
+    }
+
+    func testOnDeviceReportsIndexesUnitsAndVoices() async throws {
+        serve(fixture())
+        let store = InMemoryContentStore()
+        let downloader = makeDownloader(store)
+        try await downloader.download(courseCode: "fa", version: 3, manifestSha256: manifestSha)
+        let manifest = try await downloader.manifest(courseCode: "fa", version: 3, manifestSha256: manifestSha)
+        let before = downloader.onDevice(courseCode: "fa", version: 3, manifest: manifest, voices: ["v1"])
+        XCTAssertTrue(before.indexes)
+        XCTAssertEqual(before.unitText, [])
+        XCTAssertEqual(before.voiceShare["v1"], 0)
+
+        try await downloader.download(courseCode: "fa", version: 3, manifestSha256: manifestSha, selection: whole)
+        let after = downloader.onDevice(courseCode: "fa", version: 3, manifest: manifest, voices: ["v1"])
+        XCTAssertEqual(after.unitText, ["u1"])
+        XCTAssertTrue(after.themeLessons)
+        XCTAssertEqual(after.unitAudio["v1"], ["u1"])
+        XCTAssertEqual(after.voiceShare["v1"], 1)
     }
 
     func testCancelLeavesVersionIncomplete() async throws {

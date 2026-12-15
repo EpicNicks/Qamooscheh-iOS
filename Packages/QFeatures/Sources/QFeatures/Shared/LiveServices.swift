@@ -74,7 +74,9 @@ public struct LiveVocabularySource: VocabularySource {
 
     public func load() async throws -> VocabLoad {
         guard let pinned = try await course() else { return .noCourse }
-        guard reader.isDownloaded(pinned), let content = try reader.vocabContent(pinned) else { return .notDownloaded }
+        guard reader.isDownloaded(pinned) else { return .notDownloaded }
+        await reader.prefetchSkills(pinned)
+        guard let content = try reader.vocabContent(pinned) else { return .notDownloaded }
         return .ready(content)
     }
 
@@ -104,6 +106,7 @@ public struct LiveThemeLibrarySource: ThemeLibrarySource {
 
     public func load() async throws -> ThemeLibraryData? {
         guard let pinned = try await course(), reader.isDownloaded(pinned) else { return nil }
+        await reader.prefetchThemeLessons(pinned)
         return try reader.themeLibrary(pinned)
     }
 }

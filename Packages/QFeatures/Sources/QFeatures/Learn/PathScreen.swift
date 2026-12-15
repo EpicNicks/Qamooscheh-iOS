@@ -2,6 +2,7 @@ import SwiftUI
 import QModel
 import QDomain
 import QDesign
+import QData
 
 /// What the header row shows (Android reads these from the profile and bootstrap).
 public struct PathHeaderInfo: Equatable, Sendable {
@@ -366,7 +367,18 @@ private struct PathReadyView: View {
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, Spacing.standard.s2)
                     }
-                    road(roads[index], unit: unit, isCurrent: target?.unitIndex == index, target: target, roads: roads, viewport: viewport)
+                    if unit.unavailableOffline {
+                        // Outside the downloaded window and offline: just the header and this line (course-offline-download-choice).
+                        Text(DownloadChoiceOptions.offlineUnit)
+                            .font(.callout)
+                            .foregroundColor(Color(argb: palette.textMuted))
+                            .frame(maxWidth: column)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, Spacing.standard.s4)
+                            .id(pathRoadRowId(unit.unitKey))
+                    } else {
+                        road(roads[index], unit: unit, isCurrent: target?.unitIndex == index, target: target, roads: roads, viewport: viewport)
+                    }
                 } header: {
                     PathUnitTitleView(
                         unit: unit,
@@ -508,6 +520,7 @@ struct PathUpdateBannerSlot: View {
                 offer: offer,
                 state: model.state,
                 dialog: model.dialog,
+                downloadSize: model.downloadSize,
                 onUpdate: onUpdate,
                 onConfirm: onConfirm,
                 onCancel: { model.cancelConfirmation() },
@@ -602,9 +615,10 @@ public struct PathScreen: View {
 
     public var body: some View {
         content
-            .environment(\.journeyReveal, revealModel.visible(for: model.transition))
             .modifier(JourneyPlayback(
                 model: model, reveal: revealModel, animator: journeyAnimator ?? RoadJourneyAnimator(model: revealModel)))
+            // The road's parsley is drawn by Rive here; previews, showcases and tests keep StaticParsleyArt.
+            .riveParsleyArt()
     }
 
     @ViewBuilder

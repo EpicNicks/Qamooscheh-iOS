@@ -12,7 +12,7 @@ final class SidePathsTests: XCTestCase {
             PathUnitInput(
                 unitKey: "u1", title: "One",
                 standardPositions: [PathPositionInput(skills: [std("a")]), PathPositionInput(skills: [std("b")]), PathPositionInput(skills: [std("review")])],
-                otherSkills: [listening("l1", after: 2), listening("l0", after: nil),
+                otherSkills: [listening("l1", after: 2), listening("l0", after: -1),
                               PathSkillInput(skillKey: "st", title: "st", category: .story, afterPosition: 2)]),
             PathUnitInput(
                 unitKey: "u2", title: "Two",
@@ -83,6 +83,19 @@ final class SidePathsTests: XCTestCase {
         let atReview = path(position: PositionKey(unitKey: "u1", skillKey: "review"))
         XCTAssertFalse(sidePathLocked(atReview[0].otherSkills.first { $0.skillKey == "l0" }!, in: atReview[0]))
         XCTAssertTrue(sidePathLocked(atReview[1].otherSkills[0], in: atReview[1]))
+    }
+
+    func testOneWithNoRecordedAnchorFollowsTheUnitsLastPosition() {
+        var p = computePathProgress([
+            PathUnitInput(
+                unitKey: "u1", title: "One",
+                standardPositions: [PathPositionInput(skills: [std("a")]), PathPositionInput(skills: [std("b")])],
+                otherSkills: [listening("loose", after: nil)]),
+        ], position: PositionKey(unitKey: "u1", skillKey: "b"))
+        let loose = p[0].otherSkills[0]
+        XCTAssertTrue(sidePathLocked(loose, in: p[0]))
+        p[0].standardPositions[1].skills[0].completed = true
+        XCTAssertFalse(sidePathLocked(loose, in: p[0]))
     }
 
     func testListeningNeverMovesTheCursorOrJoinsTheStandardPositions() {

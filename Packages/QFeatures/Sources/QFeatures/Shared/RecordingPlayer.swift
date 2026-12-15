@@ -13,14 +13,19 @@ public protocol RecordingPlaying: AnyObject {
 #if canImport(AVFoundation)
 import AVFoundation
 
-/// AVAudioPlayer over the bytes `read` returns for a store key.
+/// AVAudioPlayer over the bytes `read` returns for a store key. With `fetch`, a recording that isn't on the device
+/// (outside the downloaded course audio) is fetched from the CDN first, when online.
 public final class StoreRecordingPlayer: NSObject, RecordingPlaying, AVAudioPlayerDelegate {
     private let read: (String) -> Data?
+    private let fetch: (@Sendable (String) async -> Data?)?
     private var player: AVAudioPlayer?
     private var onEnd: ((PlayEnd) -> Void)?
+    private var pending: Task<Void, Never>?
+    private var generation = 0
 
-    public init(read: @escaping (String) -> Data?) {
+    public init(read: @escaping (String) -> Data?, fetch: (@Sendable (String) async -> Data?)? = nil) {
         self.read = read
+        self.fetch = fetch
         super.init()
     }
 
@@ -33,10 +38,38 @@ public final class StoreRecordingPlayer: NSObject, RecordingPlaying, AVAudioPlay
                 break
             }
         }
-        guard let next = loaded else {
+        if let next = loaded {
+            start(next, rate: rate, onEnd: onEnd)
+            return
+        }
+        guard let fetch = fetch, !keys.isEmpty else {
             onEnd(.failed)
             return
         }
+        generation += 1
+        let mine = generation
+        self.onEnd = onEnd
+        pending = Task { @MainActor [weak self] in
+            var made: AVAudioPlayer?
+            for key in keys {
+                if let data = await fetch(key), let player = try? AVAudioPlayer(data: data) {
+                    made = player
+                    break
+                }
+            }
+            guard let self = self, self.generation == mine else { return }
+            self.pending = nil
+            guard let next = made else {
+                self.finish(.failed)
+                return
+            }
+            let callback = self.onEnd
+            self.onEnd = nil
+            self.start(next, rate: rate, onEnd: callback ?? { _ in })
+        }
+    }
+
+    private func start(_ next: AVAudioPlayer, rate: Double, onEnd: @escaping (PlayEnd) -> Void) {
         #if os(iOS)
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
         try? AVAudioSession.sharedInstance().setActive(true)
@@ -50,6 +83,13 @@ public final class StoreRecordingPlayer: NSObject, RecordingPlaying, AVAudioPlay
     }
 
     public func stop() {
+        if let waiting = pending {
+            waiting.cancel()
+            pending = nil
+            generation += 1
+            finish(.cutOff)
+            return
+        }
         guard let running = player else { return }
         running.stop()
         finish(.cutOff)

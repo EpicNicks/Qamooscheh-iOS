@@ -51,17 +51,20 @@ public struct StoryReaderServices: @unchecked Sendable {
         files: ContentFileStore,
         submitter: StoryReaderCompletionSubmitting = RecordingStoryReaderCompletionSubmitter()
     ) -> StoryReaderServices {
+        let remote = files as? RemoteContentStore
+        let fetch: (@Sendable (String) async -> Data?)? = remote.map { store in { key in await store.fetch(key) } }
         let words = StoryWordRecordings(makePlayer: {
             #if canImport(AVFoundation)
-            return StoreRecordingPlayer(read: { key in try? files.read(key) })
+            return StoreRecordingPlayer(read: { key in try? files.read(key) }, fetch: fetch)
             #else
             return nil
             #endif
         })
         return StoryReaderServices(
             load: { unitKey, skillKey in
-                guard let found = try? await course(),
-                      let skill = try? reader.skill(found, unitKey: unitKey, skillKey: skillKey) else { return nil }
+                guard let found = try? await course() else { return nil }
+                await reader.prefetchSkill(found, unitKey: unitKey, skillKey: skillKey)
+                guard let skill = try? reader.skill(found, unitKey: unitKey, skillKey: skillKey) else { return nil }
                 let audio = try? reader.audioIndex(found)
                 let lexemes = (try? reader.lexemeIndex(found)) ?? [:]
                 let voice = await preferredVoice(found.code)
@@ -77,7 +80,7 @@ public struct StoryReaderServices: @unchecked Sendable {
             },
             makePlayer: { code, version in
                 #if canImport(AVFoundation)
-                let player = StoreRecordingPlayer(read: { key in try? files.read(key) })
+                let player = StoreRecordingPlayer(read: { key in try? files.read(key) }, fetch: fetch)
                 return RecordingStoryClipPlayer(recordings: player, courseCode: code, version: version)
                 #else
                 return nil

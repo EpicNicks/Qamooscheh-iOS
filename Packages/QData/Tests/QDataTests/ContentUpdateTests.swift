@@ -79,6 +79,13 @@ final class ContentUpdateTests: XCTestCase {
         return (store, ContentUpdater(downloader: downloader))
     }
 
+    /// Every unit and voice v1, so the update fetches lessons and recordings too.
+    private let whole = DownloadSelection(text: .whole, audio: .whole, voices: ["v1"])
+
+    private func selectionRecorded(_ store: ContentFileStore, _ v: Int) -> Bool {
+        (try? store.read(ContentStoreKeys.selectionMarker(courseCode: "fa", version: v))) != nil
+    }
+
     private func isComplete(_ store: ContentFileStore, _ v: Int) -> Bool {
         ContentStoreKeys.isComplete(store, courseCode: "fa", version: v, manifestSha256: manifestSha(v))
     }
@@ -155,13 +162,13 @@ final class ContentUpdateTests: XCTestCase {
         let committed = Counter()
         let offer = ContentUpdateOffer(version: 4, manifestSha256: manifestSha(4), eligible: true)
         do {
-            try await updater.accept(courseCode: "fa", offer: offer) { committed.record($0) }
+            try await updater.accept(courseCode: "fa", offer: offer, selection: whole) { committed.record($0) }
             XCTFail("expected file hash mismatch")
         } catch is FileHashMismatchError {
         }
         XCTAssertEqual(committed.all, [])
         XCTAssertTrue(isComplete(store, 3))
-        XCTAssertFalse(isComplete(store, 4))
+        XCTAssertFalse(selectionRecorded(store, 4))
         XCTAssertNil(try store.read("audio/\(wrongSha).mp3"), "mismatched file is not kept")
     }
 
@@ -172,15 +179,14 @@ final class ContentUpdateTests: XCTestCase {
         let committed = Counter()
         let offer = ContentUpdateOffer(version: 4, manifestSha256: manifestSha(4), eligible: true)
         do {
-            try await updater.accept(courseCode: "fa", offer: offer) { committed.record($0) }
+            try await updater.accept(courseCode: "fa", offer: offer, selection: whole) { committed.record($0) }
             XCTFail("expected a failed fetch")
         } catch let error as CdnFetchError {
             XCTAssertEqual(error.status, 404)
         }
         XCTAssertEqual(committed.all, [])
         XCTAssertTrue(isComplete(store, 3))
-        XCTAssertFalse(isComplete(store, 4))
-        XCTAssertNil(try store.read("course/fa/v4/manifest.json"), "manifest is stored last")
+        XCTAssertFalse(selectionRecorded(store, 4))
     }
 
     func testFailedCommitLeavesDownloadedVersionAndOldPin() async throws {

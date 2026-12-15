@@ -11,17 +11,22 @@ public struct SettingsView: View {
     private let onOpenHelp: (() -> Void)?
     private let onOpenTutorial: (() -> Void)?
     private let tutorialDone: Bool
+    private let downloads: DownloadChoiceContext?
 
-    public init(model: SettingsModel, tutorialDone: Bool = false, onOpenHelp: (() -> Void)? = nil, onOpenTutorial: (() -> Void)? = nil) {
+    public init(
+        model: SettingsModel, tutorialDone: Bool = false, onOpenHelp: (() -> Void)? = nil, onOpenTutorial: (() -> Void)? = nil,
+        downloads: DownloadChoiceContext? = nil
+    ) {
         self.model = model
         self.tutorialDone = tutorialDone
         self.onOpenHelp = onOpenHelp
         self.onOpenTutorial = onOpenTutorial
+        self.downloads = downloads
     }
 
     public var body: some View {
         ScrollView {
-            SettingsContent(model: model, tutorialDone: tutorialDone, onOpenHelp: onOpenHelp, onOpenTutorial: onOpenTutorial)
+            SettingsContent(model: model, tutorialDone: tutorialDone, onOpenHelp: onOpenHelp, onOpenTutorial: onOpenTutorial, downloads: downloads)
                 .padding(16)
         }
         .navigationTitle("Settings")
@@ -35,6 +40,8 @@ struct SettingsContent: View {
     let tutorialDone: Bool
     let onOpenHelp: (() -> Void)?
     let onOpenTutorial: (() -> Void)?
+    /// The Downloads section (course-offline-download-choice); this device only, never synced.
+    var downloads: DownloadChoiceContext? = nil
 
     @Environment(\.colorScheme) private var colorScheme
 
@@ -42,6 +49,9 @@ struct SettingsContent: View {
         let p = colorScheme == .dark ? AppPalette.dark : AppPalette.light
         let info = Languages.languageInfo(model.courseCode)
         VStack(alignment: .leading, spacing: 16) {
+            if let downloads = downloads {
+                DownloadSettingsSection(context: downloads)
+            }
             Text("Study, Input and Goals apply to the course you're currently studying. Save them below.")
                 .font(.footnote)
                 .foregroundColor(Color(argb: p.textMuted))

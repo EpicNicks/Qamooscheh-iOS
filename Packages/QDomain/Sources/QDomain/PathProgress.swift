@@ -1,6 +1,8 @@
 // Client-side re-derivation of the user_progress unlock gate, for rendering the
 // path/skill-tree screen. Ported 1:1 from web src/domain/pathProgress.ts.
 // Authoritative for DISPLAY only; gated reads are enforced server-side.
+// Stories, conversations and songs open with their unit (`status`); on the road a side lesson is gated tighter
+// (`PathSkill.roadStatus`, Qamooscheh-Android PathProgress.kt).
 
 public enum SkillCategory: String, Equatable, Hashable, Sendable {
     case standard
@@ -26,7 +28,8 @@ public struct PathSkillInput: Equatable, Sendable {
     /// The narrative this skill is a chapter of, if any.
     public var arc: String?
     /// For a side lesson (story, listening): the index in the unit's standard positions of the Parsle it follows,
-    /// or nil when no standard position comes before it. Unused by standard skills.
+    /// -1 when no standard position comes before it (Android's anchorPositionIndex). nil (none recorded) is read as
+    /// after the unit's last position. Unused by standard skills.
     public var afterPosition: Int?
 
     public init(skillKey: String, title: String, category: SkillCategory, arc: String? = nil, afterPosition: Int? = nil) {
@@ -52,17 +55,22 @@ public struct PathUnitInput: Equatable, Sendable {
     public var title: String
     public var standardPositions: [PathPositionInput]
     public var otherSkills: [PathSkillInput]
+    /// The unit's lessons are neither on the device nor reachable (offline outside the downloaded window): the path
+    /// shows only its header and asks the learner to go online. Its positions are empty.
+    public var unavailableOffline: Bool
 
     public init(
         unitKey: String,
         title: String,
         standardPositions: [PathPositionInput],
-        otherSkills: [PathSkillInput]
+        otherSkills: [PathSkillInput],
+        unavailableOffline: Bool = false
     ) {
         self.unitKey = unitKey
         self.title = title
         self.standardPositions = standardPositions
         self.otherSkills = otherSkills
+        self.unavailableOffline = unavailableOffline
     }
 }
 
@@ -82,6 +90,9 @@ public struct PathSkill: Equatable, Sendable {
     public var stowed: Bool
     /// For a side lesson: the standard position it follows (see `PathSkillInput.afterPosition`).
     public var afterPosition: Int?
+    /// Status on the Journey road. Equals `status` for a standard skill. A story stays locked there until the position
+    /// before it is passed, whereas `status` (which the library uses) opens it with its unit.
+    public var roadStatus: SkillStatus
 
     public init(
         skillKey: String,
@@ -93,7 +104,8 @@ public struct PathSkill: Equatable, Sendable {
         completed: Bool,
         positionIndex: Int?,
         stowed: Bool = false,
-        afterPosition: Int? = nil
+        afterPosition: Int? = nil,
+        roadStatus: SkillStatus? = nil
     ) {
         self.skillKey = skillKey
         self.title = title
@@ -105,6 +117,7 @@ public struct PathSkill: Equatable, Sendable {
         self.positionIndex = positionIndex
         self.stowed = stowed
         self.afterPosition = afterPosition
+        self.roadStatus = roadStatus ?? status
     }
 }
 
@@ -128,13 +141,16 @@ public struct PathUnit: Equatable, Sendable {
     public var otherSkills: [PathSkill]
     /// 1-based position of the unit in the course.
     public var number: Int
+    /// See `PathUnitInput.unavailableOffline`.
+    public var unavailableOffline: Bool
 
-    public init(unitKey: String, title: String, standardPositions: [PathPosition], otherSkills: [PathSkill], number: Int = 0) {
+    public init(unitKey: String, title: String, standardPositions: [PathPosition], otherSkills: [PathSkill], number: Int = 0, unavailableOffline: Bool = false) {
         self.unitKey = unitKey
         self.title = title
         self.standardPositions = standardPositions
         self.otherSkills = otherSkills
         self.number = number
+        self.unavailableOffline = unavailableOffline
     }
 
     /// How a unit is named as a heading (unit-heading-format): "3: At the Market".
@@ -241,8 +257,16 @@ public func computePathProgress(
         }
 
         let otherStatus: SkillStatus = unitIndex <= currentUnitIndex ? .unlocked : .locked
-        let otherSkills = unit.otherSkills.map { s in
-            PathSkill(
+        let otherSkills = unit.otherSkills.map { s -> PathSkill in
+            // No recorded anchor (nil): after the unit's last position, as Android.
+            let anchor = s.afterPosition ?? (standardPositions.count - 1)
+            let anchorCompleted = standardPositions.indices.contains(anchor)
+                && standardPositions[anchor].skills.contains(where: { $0.completed })
+            let roadStatus = storyRoadStatus(
+                unitIndex: unitIndex, currentUnitIndex: currentUnitIndex,
+                currentPositionIndex: currentPositionIndex, anchorPositionIndex: anchor,
+                anchorCompleted: anchorCompleted, storyCompleted: completedSkillKeys.contains(s.skillKey))
+            return PathSkill(
                 skillKey: s.skillKey,
                 title: s.title,
                 category: s.category,
@@ -251,7 +275,8 @@ public func computePathProgress(
                 status: otherStatus,
                 completed: completedSkillKeys.contains(s.skillKey),
                 positionIndex: nil,
-                afterPosition: s.afterPosition
+                afterPosition: s.afterPosition,
+                roadStatus: roadStatus
             )
         }
 
@@ -260,10 +285,32 @@ public func computePathProgress(
             title: unit.title,
             standardPositions: standardPositions,
             otherSkills: otherSkills,
-            number: unitIndex + 1
+            number: unitIndex + 1,
+            unavailableOffline: unit.unavailableOffline
         ))
     }
     return result
+}
+
+/// A story's status on the Journey road: earlier units are open, later ones locked, and within the cursor's unit it
+/// opens once the standard position it branches off (`anchorPositionIndex`, -1 before the first lesson) is behind the
+/// cursor, or at once when it comes before the first lesson. Never `.current`: stories do not move the cursor. It also
+/// opens when the anchor was already completed (the cursor clamps on the course's last lesson) or when the story itself
+/// is done.
+public func storyRoadStatus(
+    unitIndex: Int,
+    currentUnitIndex: Int,
+    currentPositionIndex: Int,
+    anchorPositionIndex: Int,
+    anchorCompleted: Bool = false,
+    storyCompleted: Bool = false
+) -> SkillStatus {
+    if unitIndex < currentUnitIndex { return .unlocked }
+    if unitIndex > currentUnitIndex { return .locked }
+    if anchorCompleted || storyCompleted { return .unlocked }
+    if currentPositionIndex < 0 { return .locked }
+    if anchorPositionIndex < currentPositionIndex { return .unlocked }
+    return .locked
 }
 
 /// The standard position immediately after the current one, crossing into the

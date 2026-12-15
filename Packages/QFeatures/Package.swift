@@ -15,11 +15,15 @@ let package = Package(
         .package(path: "../QGrader"),
         .package(path: "../QDesign"),
         .package(path: "../QKeyboard"),
+        .package(url: "https://github.com/rive-app/rive-ios", exact: "6.32.0"),
     ],
     targets: [
         .target(
             name: "QFeatures",
-            dependencies: ["QModel", "QDomain", "QNetwork", "QData", "QGrader", "QDesign", "QKeyboard"],
+            dependencies: [
+                "QModel", "QDomain", "QNetwork", "QData", "QGrader", "QDesign", "QKeyboard",
+                .product(name: "RiveRuntime", package: "rive-ios"),
+            ],
             resources: [.process("Resources")]),
         .testTarget(name: "QFeaturesTests", dependencies: ["QFeatures"]),
     ]

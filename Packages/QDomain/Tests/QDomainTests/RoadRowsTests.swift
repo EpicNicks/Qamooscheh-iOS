@@ -30,7 +30,7 @@ final class RoadRowsTests: XCTestCase {
     func testASideLessonSitsRightAfterThePositionItFollowsAndOneBeforeTheFirstGoesFirst() {
         let u = unit(
             positions: [[std("a")], [std("b")], [std("c")]],
-            others: [side("early", .story, after: nil), side("mid", .listening, after: 1)])
+            others: [side("early", .story, after: -1), side("mid", .listening, after: 1)])
         XCTAssertEqual(summary(u), ["s:early", "p0", "p1", "s:mid", "p2"])
     }
 
@@ -44,6 +44,11 @@ final class RoadRowsTests: XCTestCase {
     func testAnAnchorPastTheEndHangsOffTheLastPosition() {
         let u = unit(positions: [[std("a")], [std("b")]], others: [side("late", .story, after: 9)])
         XCTAssertEqual(summary(u), ["p0", "p1", "s:late"])
+    }
+
+    func testASideLessonWithNoRecordedAnchorOrOnePastTheEndHangsOffTheLastPosition() {
+        let u = unit(positions: [[std("a")], [std("b")]], others: [side("s", .story, after: nil), side("t", .story, after: 9)])
+        XCTAssertEqual(summary(u), ["p0", "p1", "s:s", "s:t"])
     }
 
     func testOnlyStoriesAndListeningBranchOff() {

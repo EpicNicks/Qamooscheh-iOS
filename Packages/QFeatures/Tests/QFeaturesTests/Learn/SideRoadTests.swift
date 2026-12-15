@@ -36,12 +36,12 @@ final class SideRoadTests: XCTestCase {
         let u = unit(cursor: "a", others: [side("l1", .listening, after: 0)])
         let road = UnitRoad(unit: u, config: config, collapseForks: false, sideLane: lane)
         XCTAssertTrue(road.hasSides)
-        // Position 0 at 95, the spur row 190..320 (centre 255), then positions 1 and 2 below.
-        XCTAssertEqual(road.layout.nodes.map { $0.y }, [95, 415, 605])
-        XCTAssertEqual(road.layout.totalHeight, 190 * 3 + 130)
-        XCTAssertEqual(road.junctions.map { [$0.x, $0.y] }, [[160, 255]])
+        // Position 0 at 132.5, the spur row 265..455 (centre 360), then positions 1 and 2 below.
+        XCTAssertEqual(road.layout.nodes.map { $0.y }, [132.5, 587.5, 852.5])
+        XCTAssertEqual(road.layout.totalHeight, 265 * 3 + 190)
+        XCTAssertEqual(road.junctions.map { [$0.x, $0.y] }, [[160, 360]])
         XCTAssertEqual(road.sideNodes.count, 1)
-        XCTAssertEqual(road.sideNodes[0].y, 255)
+        XCTAssertEqual(road.sideNodes[0].y, 360)
         XCTAssertEqual(road.sideNodes[0].side, sidePathSide(unitKey: "u", skillKey: "l1"))
         // The road passes through the junction: p0 to junction, junction to p1, plus the branch out. p1 to p2 is a plain stretch.
         XCTAssertEqual(road.sideEdges.count, 3)
@@ -52,7 +52,7 @@ final class SideRoadTests: XCTestCase {
     func testTheCurrentNodeYFollowsTheShiftedRoad() {
         let u = unit(cursor: "b", others: [side("l1", .listening, after: 0)])
         let road = UnitRoad(unit: u, config: config, collapseForks: false, sideLane: lane)
-        XCTAssertEqual(road.currentNodeY, 415)
+        XCTAssertEqual(road.currentNodeY, 587.5)
     }
 
     func testLockedUntilItsParsleIsPassedAndTheLineToneSaysSo() {
@@ -103,11 +103,18 @@ final class SideRoadTests: XCTestCase {
     }
 
     func testTheThemePicksTheCompactLaneOnPhones() {
-        XCTAssertEqual(PathTheme.standard.sideLaneFor(compact: true).spurRowHeight, 108)
-        XCTAssertEqual(PathTheme.standard.sideLaneFor(compact: false).spurRowHeight, 130)
-        // The lane clears the road's own card: the side node's centre is further out than both half widths.
-        XCTAssertGreaterThan(lane.sideOffset, config.nodeHalfWidth + lane.sideHalfWidth)
-        XCTAssertEqual(PathTheme.standard.icons[.listening], "\u{1F3A7}")
+        XCTAssertEqual(PathTheme.standard.sideLaneFor(compact: true).spurRowHeight, 158)
+        XCTAssertEqual(PathTheme.standard.sideLaneFor(compact: false).spurRowHeight, 190)
+        // As on Android, the 1.5x leaves overlap the lane sideways; the spur row is what keeps a side leaf clear of the
+        // road's leaves above and below it.
+        for compact in [true, false] {
+            let lane = PathTheme.standard.sideLaneFor(compact: compact)
+            let rowHeight = PathTheme.standard.layoutFor(compact: compact).rowHeight
+            let gap = rowHeight / 2 + lane.spurRowHeight / 2
+            let halfHeights = Double(skillNodeHeight(PathTheme.standard.nodeSizeFor(compact: compact))) / 2
+                + Double(skillNodeHeight(PathTheme.standard.sideNodeSizeFor(compact: compact))) / 2
+            XCTAssertGreaterThan(gap, halfHeights)
+        }
     }
 
     func testSideNodeColorsAndLabels() {

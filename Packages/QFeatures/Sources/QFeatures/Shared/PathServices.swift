@@ -21,6 +21,13 @@ public struct PathServices: @unchecked Sendable {
     public var rollForwardPreview: @Sendable (_ courseCode: String, _ toVersion: Int) async throws -> RollForwardPreviewResponse
     /// Downloads the offered version, then POST /v1/courses/{code}/roll-forward; returns the new bootstrap.
     public var applyUpdate: @Sendable (_ courseCode: String, _ offer: ContentUpdateOffer, _ onProgress: @escaping @Sendable (DownloadProgress) -> Void) async throws -> BootstrapResponse
+    /// The newest version of a course below a version that can be opened on the device, or nil.
+    public var newestDownloaded: @Sendable (_ code: String, _ below: Int) -> CourseRef?
+    /// The learner's download choices and the background download that keeps the device in line with them; nil in
+    /// previews and tests that don't exercise them.
+    public var offline: OfflineDownloads?
+    /// What the connection costs now (updates download silently on Wi-Fi only).
+    public var network: @Sendable () -> NetworkKind
 
     public init(
         repository: PathRepository,
@@ -30,8 +37,14 @@ public struct PathServices: @unchecked Sendable {
         stow: StowService,
         flushQueue: @escaping @Sendable (String) async -> Void,
         rollForwardPreview: @escaping @Sendable (String, Int) async throws -> RollForwardPreviewResponse,
-        applyUpdate: @escaping @Sendable (String, ContentUpdateOffer, @escaping @Sendable (DownloadProgress) -> Void) async throws -> BootstrapResponse
+        applyUpdate: @escaping @Sendable (String, ContentUpdateOffer, @escaping @Sendable (DownloadProgress) -> Void) async throws -> BootstrapResponse,
+        newestDownloaded: @escaping @Sendable (String, Int) -> CourseRef? = { _, _ in nil },
+        offline: OfflineDownloads? = nil,
+        network: @escaping @Sendable () -> NetworkKind = { .unknown }
     ) {
+        self.newestDownloaded = newestDownloaded
+        self.offline = offline
+        self.network = network
         self.repository = repository
         self.themeIndex = themeIndex
         self.isDownloaded = isDownloaded
@@ -72,12 +85,20 @@ public struct PathServices: @unchecked Sendable {
                 guard PathServices.isSafeCode(code) else { throw URLError(.badURL) }
                 return try await client.send(.get, "/v1/activity/\(code)")
             })
-        let downloader = CourseDownloader(cdn: CdnClient(baseURL: cdnBaseURL), store: contentStore)
+        // The downloader checks and fills the device's own store, never the files fetched for reading.
+        let diskStore = (contentStore as? RemoteContentStore)?.diskStore ?? contentStore
+        let downloader = CourseDownloader(cdn: CdnClient(baseURL: cdnBaseURL), store: diskStore)
         let updater = ContentUpdater(downloader: downloader)
+        let offline = OfflineDownloads(downloader: downloader, choices: UserDefaultsDownloadChoiceStore())
+        // Start watching the connection now, so the first bootstrap already knows whether it is on Wi-Fi.
+        _ = currentNetworkKind()
 
         return PathServices(
             repository: repository,
-            themeIndex: { course in (try? reader.themeLibrary(course))?.index },
+            themeIndex: { course in
+                await reader.prefetchThemeLessons(course)
+                return (try? reader.themeLibrary(course))?.index
+            },
             isDownloaded: { course in reader.isDownloaded(course) },
             download: { course, onProgress in
                 try await downloader.download(
@@ -100,7 +121,10 @@ public struct PathServices: @unchecked Sendable {
                 })
                 guard let bootstrap = rolled.bootstrap else { throw URLError(.badServerResponse) }
                 return bootstrap
-            })
+            },
+            newestDownloaded: { code, version in reader.newestDownloaded(code: code, below: version) },
+            offline: offline,
+            network: { currentNetworkKind() })
     }
 }
 
@@ -128,9 +152,19 @@ public struct LivePathRepository: PathRepository {
         self.activityFetch = activity
     }
 
+    /// The pinned version's path; while a newer pin is still downloading, the newest older version on the device
+    /// (the older version stays in use until the update is on the device). Lessons outside the download are fetched
+    /// when online; offline, their units show only a header.
     public func pathContent(course: CourseRef) async throws -> PathContent {
-        guard reader.isDownloaded(course) else { throw PathContentError.notDownloaded }
-        guard let content = try reader.pathUnits(course) else { throw PathContentError.unreadable }
+        var found = course
+        if !reader.isDownloaded(course) {
+            guard let older = reader.newestDownloaded(code: course.code, below: course.version) else {
+                throw PathContentError.notDownloaded
+            }
+            found = older
+        }
+        await reader.prefetchSkills(found)
+        guard let content = try reader.pathUnits(found) else { throw PathContentError.unreadable }
         return PathContent(units: content)
     }
 
@@ -182,10 +216,17 @@ public extension CourseContentReader {
         var inputs: [PathUnitInput] = []
         for ref in manifest.units {
             guard let unit = try unitArtifact(course, path: ref.path) else { return nil }
+            let skillRefs = unit.positions.flatMap { $0.skills }
+            // A skill neither downloaded nor fetched (offline, outside the window): the unit shows only its header.
+            if canReachCdn, skillRefs.contains(where: { !hasFile(course, path: $0.path) }) {
+                inputs.append(PathUnitInput(unitKey: unit.id, title: unit.title, standardPositions: [], otherSkills: [], unavailableOffline: true))
+                continue
+            }
             var standard: [PathPositionInput] = []
             var others: [PathSkillInput] = []
             for position in unit.positions {
                 var lessons: [PathSkillInput] = []
+                var sides: [PathSkillInput] = []
                 for skillRef in position.skills {
                     let header = try skill(course, path: skillRef.path)
                     // The artifact's category (QModel) as the path's own (QDomain).
@@ -194,18 +235,32 @@ public extension CourseContentReader {
                     if category == .unknown { continue }
                     let input = PathSkillInput(
                         skillKey: skillRef.id, title: header?.title ?? skillRef.id,
-                        category: category, arc: header?.arc,
-                        afterPosition: standard.isEmpty ? nil : standard.count - 1)
+                        category: category, arc: header?.arc)
                     if category == QDomain.SkillCategory.standard {
                         lessons.append(input)
                     } else {
-                        others.append(input)
+                        sides.append(input)
                     }
                 }
                 if !lessons.isEmpty { standard.append(PathPositionInput(skills: lessons)) }
+                // Each side lesson remembers the last standard position before it, -1 before the first; one sharing a
+                // position with lessons anchors to that same position (Android splitUnitPositions).
+                for var side in sides {
+                    side.afterPosition = standard.count - 1
+                    others.append(side)
+                }
             }
             inputs.append(PathUnitInput(unitKey: unit.id, title: unit.title, standardPositions: standard, otherSkills: others))
         }
         return inputs
     }
+}
+
+/// The system's connection cost; unknown where the Network framework isn't available.
+func currentNetworkKind() -> NetworkKind {
+    #if canImport(Network)
+    return SystemNetworkCost.shared.current()
+    #else
+    return .unknown
+    #endif
 }

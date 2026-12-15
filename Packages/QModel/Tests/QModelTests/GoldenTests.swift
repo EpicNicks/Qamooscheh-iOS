@@ -382,6 +382,18 @@ final class GoldenTests: XCTestCase {
         let old = try decode(CourseManifest.self, #"{"courseCode":"fa","version":1,"units":[],"lexemeIndexPath":"lexemes.json"}"#)
         XCTAssertNil(old.themeIndexPath)
         XCTAssertNil(old.audioIndexPath)
+        XCTAssertNil(old.sizes)
+        XCTAssertNil(m.units[0].bytes)
+        // Download sizes (API_SPEC "Download sizes in the manifest").
+        let sized = try golden(CourseManifest.self, """
+        {"courseCode":"fa","version":4,"units":[{"id":"u1","path":"units/u1.json","bytes":238104,
+         "audioBytes":{"setareh":5912345,"hooman":2201234}}],"lexemeIndexPath":"lexemes.json",
+         "themeIndexPath":"themes.json","audioIndexPath":"audio.json","verbIndexPath":"verbs.json",
+         "sizes":{"indexBytes":17662164,"themeLessonBytes":0,"themeLessonAudioBytes":{}}}
+        """)
+        XCTAssertEqual(sized.units[0].bytes, 238104)
+        XCTAssertEqual(sized.units[0].audioBytes?["hooman"], 2201234)
+        XCTAssertEqual(sized.sizes?.indexBytes, 17662164)
         try golden(UnitArtifact.self, """
         {"id":"u1","title":"Basics","positions":[{"skills":[{"id":"s1","path":"skills/s1.json"},{"id":"s1b","path":"skills/s1b.json"}]}]}
         """)

@@ -3,7 +3,7 @@ import QModel
 
 /// Which versions of a course are whole on this device (each version's `.complete` marker holds its manifest hash).
 public enum DownloadedCourses {
-    /// True when every file of `course`'s version is on disk.
+    /// True when `course`'s version can be opened on this device (its base is on disk; see `ContentStoreKeys.completeMarker`).
     public static func isDownloaded(_ course: CourseRef, store: ContentFileStore) -> Bool {
         ContentStoreKeys.isComplete(store, courseCode: course.code, version: course.version, manifestSha256: course.manifestSha256)
     }
