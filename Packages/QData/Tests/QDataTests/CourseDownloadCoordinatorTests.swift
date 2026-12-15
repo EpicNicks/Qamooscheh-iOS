@@ -438,4 +438,42 @@ final class CourseDownloadCoordinatorTests: XCTestCase {
         downloads.enqueue(course, kind: .update, currentUnitKey: nil)
         await waitUntil { downloads.state(of: course) == .complete }
     }
+
+    // MARK: Awaiting a download, and a version that still won't open
+
+    @MainActor
+    func testDownloadReturnsOnceTheVersionIsOnTheDevice() async throws {
+        let runner = FakeRunner()
+        let downloads = coordinator(runner)
+        try await downloads.download(course, kind: .update, currentUnitKey: "u1")
+        XCTAssertEqual(downloads.state(of: course), .complete)
+        XCTAssertEqual(runner.jobs.first?.plan.currentUnitKey, "u1")
+    }
+
+    @MainActor
+    func testDownloadThrowsWhenTheRunFailsForGood() async {
+        let runner = FakeRunner([fails(CdnFetchError(url: "u", status: 404))])
+        let downloads = coordinator(runner)
+        do {
+            try await downloads.download(course, kind: .update, currentUnitKey: nil)
+            XCTFail("expected a failure")
+        } catch {
+            XCTAssertTrue(error is CourseDownloadFailedError)
+        }
+    }
+
+    @MainActor
+    func testMarkFailedKeepsTheJobSoTryAgainStartsItOver() async {
+        let runner = FakeRunner()
+        let jobs = InMemoryCourseDownloadJobStore()
+        let downloads = coordinator(runner, jobs: jobs)
+        downloads.markFailed(course, kind: .first, currentUnitKey: "u1")
+        XCTAssertEqual(downloads.state(of: course), .failed)
+        XCTAssertEqual(downloads.state(of: course)?.action, .tryAgain)
+        XCTAssertEqual(jobs.jobs().map { $0.course }, [course])
+
+        downloads.tryNow(course)
+        await waitUntil { downloads.state(of: course) == .complete }
+        XCTAssertEqual(runner.calls, 1)
+    }
 }

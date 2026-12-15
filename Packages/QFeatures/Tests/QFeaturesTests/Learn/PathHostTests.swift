@@ -69,10 +69,54 @@ private func services(
         network: { network })
 }
 
+/// Counts the app's download runs; each one finishes at once, or throws `error`.
+private final class CountingRunner: CourseDownloadRunning, @unchecked Sendable {
+    private let lock = NSLock()
+    private var ran: [CourseDownloadJob] = []
+    private let error: Error?
+
+    init(error: Error? = nil) {
+        self.error = error
+    }
+
+    var jobs: [CourseDownloadJob] {
+        lock.lock()
+        defer { lock.unlock() }
+        return ran
+    }
+
+    func isDownloaded(_ job: CourseDownloadJob) async -> Bool { false }
+
+    func size(_ job: CourseDownloadJob) async -> DownloadSize? { nil }
+
+    func run(_ job: CourseDownloadJob, onProgress: @escaping @Sendable (DownloadProgress) -> Void) async throws {
+        lock.lock()
+        ran.append(job)
+        lock.unlock()
+        if let error = error { throw error }
+    }
+}
+
 @MainActor
 final class PathHostTests: XCTestCase {
-    private func makeHost(_ services: PathServices) -> PathHostModel {
-        PathHostModel(shell: SignedInShell(app: nil), services: services, reminderPrefs: UserDefaultsStowReminderPrefs(defaults: UserDefaults(suiteName: "PathHostTests") ?? .standard))
+    private func makeHost(_ services: PathServices, downloads: CourseDownloadCoordinator? = nil) -> PathHostModel {
+        PathHostModel(
+            shell: SignedInShell(app: nil), services: services, downloads: downloads,
+            reminderPrefs: UserDefaultsStowReminderPrefs(defaults: UserDefaults(suiteName: "PathHostTests") ?? .standard))
+    }
+
+    private func coordinator(_ runner: CountingRunner, network: NetworkKind = .unmetered) -> CourseDownloadCoordinator {
+        CourseDownloadCoordinator(
+            runner: runner, jobs: InMemoryCourseDownloadJobStore(), choices: InMemoryDownloadChoiceStore(),
+            network: { network })
+    }
+
+    private func waitUntil(_ condition: () -> Bool, file: StaticString = #filePath, line: UInt = #line) async {
+        let deadline = Date().addingTimeInterval(5)
+        while !condition() && Date() < deadline {
+            try? await Task.sleep(nanoseconds: 5_000_000)
+        }
+        XCTAssertTrue(condition(), "timed out", file: file, line: line)
     }
 
     private func stowOffered(_ host: PathHostModel) -> [String] {
@@ -120,64 +164,98 @@ final class PathHostTests: XCTestCase {
     }
 
     func testMissingCourseStartsADownloadAndAFailureShowsTryAgain() async throws {
-        let calls = Calls()
-        let host = makeHost(services(downloaded: false, downloadFails: true, calls: calls))
+        let runner = CountingRunner(error: DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "bad")))
+        let downloads = coordinator(runner)
+        let host = makeHost(services(downloaded: false), downloads: downloads)
         await host.bootstrapChanged(bootstrap())
-        for _ in 0..<200 where host.download != .failed { try await Task.sleep(nanoseconds: 10_000_000) }
-        XCTAssertEqual(host.download, .failed)
-        XCTAssertEqual(calls.downloads, 1)
+        XCTAssertNotNil(host.download, "the path shows the first download's status in place of the road")
+        XCTAssertEqual(downloads.status(of: course)?.kind, .first)
+        await waitUntil { host.download == .failed }
+        XCTAssertEqual(runner.jobs.count, 1)
+        XCTAssertEqual(PathDownloadStatus(host.download ?? .queued).action, .tryAgain)
+        XCTAssertEqual(courseDownloadBannerStatus(downloads.statuses, course: course)?.state, .failed, "the tabs' banner shows it too")
     }
 
     func testADownloadThatNeverVerifiesOnDiskRetriesBoundedlyThenShowsTryAgain() async throws {
-        let calls = Calls()
+        let runner = CountingRunner()
+        let downloads = coordinator(runner)
         // Every download "succeeds" but the on-disk check keeps failing.
-        let host = makeHost(services(downloaded: false, downloadFails: false, calls: calls))
+        let host = makeHost(services(downloaded: false), downloads: downloads)
         await host.bootstrapChanged(bootstrap())
-        for _ in 0..<200 where host.download != .failed { try await Task.sleep(nanoseconds: 10_000_000) }
-        XCTAssertEqual(host.download, .failed)
+        await waitUntil { host.download == .failed }
         try await Task.sleep(nanoseconds: 100_000_000)
-        XCTAssertEqual(calls.downloads, PathHostModel.maxUnverifiedDownloads)
+        XCTAssertEqual(runner.jobs.count, PathHostModel.maxUnverifiedDownloads)
         XCTAssertEqual(host.download, .failed)
+        XCTAssertEqual(downloads.state(of: course), .failed)
     }
 
     func testAnUpdateOnMobileDataAsksFirstAndKeepsTheOlderVersion() async throws {
-        let calls = Calls()
+        let runner = CountingRunner()
+        let downloads = coordinator(runner, network: .metered)
         let older = CourseRef(code: "ja", version: 2, manifestSha256: "w")
-        let host = makeHost(services(downloaded: false, calls: calls, older: older, network: .metered))
+        let host = makeHost(services(downloaded: false, older: older, network: .metered), downloads: downloads)
         await host.bootstrapChanged(bootstrap())
         XCTAssertEqual(host.updateConsent?.course, course)
         XCTAssertNil(host.download, "the path stays on the older version, no download screen")
         XCTAssertEqual(host.path.state.status, .ready)
+        XCTAssertEqual(downloads.state(of: course), .awaitingApproval(course), "the tabs' banner offers Download")
         try await Task.sleep(nanoseconds: 50_000_000)
-        XCTAssertEqual(calls.downloads, 0)
+        XCTAssertEqual(runner.jobs.count, 0)
 
         host.declineUpdateDownload()
         XCTAssertNil(host.updateConsent)
         await host.bootstrapChanged(bootstrap())
         XCTAssertNil(host.updateConsent, "Not now holds until the next launch")
+        XCTAssertEqual(downloads.state(of: course), .awaitingApproval(course), "the banner still offers it")
     }
 
-    func testAcceptingTheUpdatePromptDownloadsInTheBackground() async throws {
-        let calls = Calls()
+    func testAcceptingTheUpdatePromptDownloadsThroughTheAppsDownloads() async throws {
+        let runner = CountingRunner()
+        let downloads = coordinator(runner, network: .metered)
         let older = CourseRef(code: "ja", version: 2, manifestSha256: "w")
-        let host = makeHost(services(downloaded: false, calls: calls, older: older, network: .metered))
+        let host = makeHost(services(downloaded: false, older: older, network: .metered), downloads: downloads)
         await host.bootstrapChanged(bootstrap())
         host.acceptUpdateDownload()
-        for _ in 0..<200 where calls.downloads == 0 { try await Task.sleep(nanoseconds: 10_000_000) }
-        XCTAssertEqual(calls.downloads, 1)
+        await waitUntil { runner.jobs.count == 1 }
+        XCTAssertEqual(runner.jobs.first?.kind, .update)
+        XCTAssertEqual(runner.jobs.first?.unmeteredOnly, false, "agreed to on mobile data")
+        XCTAssertEqual(runner.jobs.first?.plan.currentUnitKey, nil, "the shell has no bootstrap here")
         XCTAssertNil(host.updateConsent)
         XCTAssertNil(host.download)
     }
 
-    func testAnUpdateOnWiFiDownloadsWithoutAsking() async throws {
-        let calls = Calls()
+    func testAnUpdateOnWiFiDownloadsWithoutAskingOnWiFiOnly() async throws {
+        let runner = CountingRunner()
+        let downloads = coordinator(runner)
         let older = CourseRef(code: "ja", version: 2, manifestSha256: "w")
-        let host = makeHost(services(downloaded: false, calls: calls, older: older, network: .unmetered))
+        let host = makeHost(services(downloaded: false, older: older, network: .unmetered), downloads: downloads)
         await host.bootstrapChanged(bootstrap())
         XCTAssertNil(host.updateConsent)
-        for _ in 0..<200 where calls.downloads == 0 { try await Task.sleep(nanoseconds: 10_000_000) }
-        XCTAssertEqual(calls.downloads, 1)
+        await waitUntil { runner.jobs.count == 1 }
+        XCTAssertEqual(runner.jobs.first?.unmeteredOnly, true, "moved without the learner's agreement")
+        XCTAssertEqual(runner.jobs.first?.plan.currentUnitKey, "u1")
         XCTAssertNil(host.download)
+    }
+
+    func testTheDownloadCarriesOnWhenTheLearnTabGoesAway() async throws {
+        let runner = CountingRunner()
+        let downloads = coordinator(runner)
+        var host: PathHostModel? = makeHost(services(downloaded: false), downloads: downloads)
+        await host?.bootstrapChanged(bootstrap())
+        host = nil
+        await waitUntil { runner.jobs.count >= 1 }
+        await waitUntil { downloads.state(of: course) == .complete }
+    }
+
+    func testAKeptUpdateFromAnEarlierLaunchIsNotAskedAgain() async throws {
+        let runner = CountingRunner()
+        let jobs = InMemoryCourseDownloadJobStore([CourseDownloadJob(course: course, plan: CourseDownloadPlan(), kind: .update)])
+        let downloads = CourseDownloadCoordinator(
+            runner: runner, jobs: jobs, choices: InMemoryDownloadChoiceStore(), network: { .metered })
+        let older = CourseRef(code: "ja", version: 2, manifestSha256: "w")
+        let host = makeHost(services(downloaded: false, older: older, network: .metered), downloads: downloads)
+        await host.bootstrapChanged(bootstrap())
+        XCTAssertNil(host.updateConsent)
     }
 
     func testOpenRollForwardNeedsAnActiveCourse() async {

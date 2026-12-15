@@ -13,6 +13,9 @@ struct QamooschehApp: App {
 
     private let appEnvironment: AppEnvironment
 
+    /// The app's one course download coordinator (course download items w2-w5 hook in `CourseDownloadsWiring`).
+    private let downloads: AppCourseDownloads?
+
     /// Bumped on sign-out or an expired session; recreates the gates so they read the cleared session and show login.
     @State private var sessionEpoch = 0
 
@@ -30,6 +33,7 @@ struct QamooschehApp: App {
         let appEnvironment = AppEnvironment.live(
             baseURL: baseURL, clientHeader: clientHeader, sessions: auth.store, flushQueue: sharedQueue.flush)
         self.appEnvironment = appEnvironment
+        self.downloads = CourseDownloadsWiring.make(path: appEnvironment.path)
         // The loader plans every route (cursor lessons, practice, checkpoints, stories, remixes) on the course version on disk,
         // and reads and saves the lesson's server prefs through the course's PrefsSync. The grader is the placeholder (nothing
         // graded on device) until M1 picks the runtime. Submit goes through the real offline queue.
@@ -69,7 +73,7 @@ struct QamooschehApp: App {
             AuthGate(environment: auth) {
                 OnboardingGate(environment: onboarding) {
                     RootTabView(
-                        lessons: lessons, app: appEnvironment, onboarding: onboarding.service,
+                        lessons: lessons, app: appEnvironment, onboarding: onboarding.service, downloads: downloads,
                         onSignedOut: { sessionEpoch += 1 })
                 }
             }

@@ -28,6 +28,8 @@ public struct PathServices: @unchecked Sendable {
     public var offline: OfflineDownloads?
     /// What the connection costs now (updates download silently on Wi-Fi only).
     public var network: @Sendable () -> NetworkKind
+    /// Runs the app-scoped course downloads (`makeDownloadCoordinator`); nil in previews and tests.
+    public var downloadRunner: CourseDownloadRunning?
 
     public init(
         repository: PathRepository,
@@ -40,8 +42,10 @@ public struct PathServices: @unchecked Sendable {
         applyUpdate: @escaping @Sendable (String, ContentUpdateOffer, @escaping @Sendable (DownloadProgress) -> Void) async throws -> BootstrapResponse,
         newestDownloaded: @escaping @Sendable (String, Int) -> CourseRef? = { _, _ in nil },
         offline: OfflineDownloads? = nil,
-        network: @escaping @Sendable () -> NetworkKind = { .unknown }
+        network: @escaping @Sendable () -> NetworkKind = { .unknown },
+        downloadRunner: CourseDownloadRunning? = nil
     ) {
+        self.downloadRunner = downloadRunner
         self.newestDownloaded = newestDownloaded
         self.offline = offline
         self.network = network
@@ -91,6 +95,11 @@ public struct PathServices: @unchecked Sendable {
         let choices = UserDefaultsDownloadChoiceStore()
         let updater = ContentUpdater(downloader: downloader, choices: choices)
         let offline = OfflineDownloads(downloader: downloader, choices: choices)
+        // The course downloads' runner; its sizer gives the size of what a job still has to fetch.
+        let runner = CourseDownloaderRunner(downloader: downloader, sizer: { job in
+            let current = reader.newestDownloaded(code: job.courseCode, below: job.version)
+            return await offline.updateSize(course: job.course, current: current, currentUnitKey: job.plan.currentUnitKey)
+        })
         // Start watching the connection now, so the first bootstrap already knows whether it is on Wi-Fi.
         _ = currentNetworkKind()
 
@@ -130,7 +139,20 @@ public struct PathServices: @unchecked Sendable {
             },
             newestDownloaded: { code, version in reader.newestDownloaded(code: code, below: version) },
             offline: offline,
-            network: { currentNetworkKind() })
+            network: { currentNetworkKind() },
+            downloadRunner: runner)
+    }
+
+    /// Posted when the connection's kind changes (`SystemNetworkCost`): the app's downloads start waiting jobs on it.
+    public static let networkKindChanged: Notification.Name = .networkKindChanged
+
+    /// The app's one course download coordinator (created once, by the app); nil without a runner or download choices.
+    @MainActor
+    public func makeDownloadCoordinator(
+        jobs: CourseDownloadJobStore = UserDefaultsCourseDownloadJobStore()
+    ) -> CourseDownloadCoordinator? {
+        guard let runner = downloadRunner, let choices = offline?.choiceStore else { return nil }
+        return CourseDownloadCoordinator(runner: runner, jobs: jobs, choices: choices, network: network)
     }
 }
 

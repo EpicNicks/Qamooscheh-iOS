@@ -13,15 +13,16 @@ struct ClosureStowFlusher: StowQueueFlushing {
     }
 }
 
-/// Everything behind the Learn tab that is not drawing: it reloads the path from each bootstrap, downloads the pinned
-/// course when it is not on the device, drives the update banner's roll-forward and builds the Stow models once the
-/// user is known. SwiftUI-free, so `swift test` covers it.
+/// Everything behind the Learn tab that is not drawing: it reloads the path from each bootstrap, asks the app's
+/// course downloads for the pinned course when it is not on the device, drives the update banner's roll-forward and
+/// builds the Stow models once the user is known. The downloads themselves run in the app-scoped
+/// `CourseDownloadCoordinator`, so they carry on when this tab goes away. SwiftUI-free, so `swift test` covers it.
 @MainActor
 public final class PathHostModel: ObservableObject {
     public let path: PathModel
     public let banner: UpdateBannerModel
-    /// Non-nil while the pinned course is being fetched, or when that failed.
-    @Published public private(set) var download: CourseDownloadPhase?
+    /// A first download's state while the pinned course has nothing on the device to show; nil otherwise.
+    @Published public private(set) var download: CourseDownloadState?
     @Published public private(set) var themeIndex: ThemeIndexArtifact?
     @Published public private(set) var stowFlow: StowFlowModel?
     @Published public private(set) var stowReminder: StowReminderModel?
@@ -31,11 +32,17 @@ public final class PathHostModel: ObservableObject {
     @Published public var choicePrompt: DownloadChoiceModel?
 
     private let services: PathServices?
+    /// The app's course downloads; nil in previews and tests that don't exercise them.
+    private let downloads: CourseDownloadCoordinator?
+    private var watchingDownloads: AnyCancellable?
     private weak var shell: SignedInShell?
     private let reminderPrefs: StowReminderPrefs
     private var stowUserId: String?
+    /// The pinned course downloading for the first time (nothing of it on the device), and the unit it was asked at.
     private var downloadingCourse: CourseRef?
-    private var downloadTask: Task<Void, Never>?
+    private var downloadingUnitKey: String?
+    /// The first download's state as last seen: leaving `.failed` means the learner asked again.
+    private var lastFirstState: CourseDownloadState?
     /// Downloads that finished but still failed the on-disk check, for the current course.
     private var unverifiedDownloads = 0
     /// How many finished-but-unverified downloads are retried before the screen shows Try again.
@@ -46,19 +53,28 @@ public final class PathHostModel: ObservableObject {
     private var declinedUpdate: CourseRef?
     /// An offered roll-forward version fetched ahead on Wi-Fi.
     private var prefetchedOffer: Int?
-    private var syncTask: Task<Void, Never>?
     /// The modal last put up by the first-open flow.
     private var shownPromptKind: DownloadChoiceKind?
     /// Courses whose download modals were shown this launch (a dismissed modal saves nothing, so it may show next launch).
     private static var promptedCourses = Set<String>()
 
-    public init(shell: SignedInShell, services: PathServices? = nil, reminderPrefs: StowReminderPrefs = UserDefaultsStowReminderPrefs()) {
+    public init(
+        shell: SignedInShell, services: PathServices? = nil, downloads: CourseDownloadCoordinator? = nil,
+        reminderPrefs: StowReminderPrefs = UserDefaultsStowReminderPrefs()
+    ) {
         let resolved = services ?? shell.app?.path
         self.services = resolved
+        self.downloads = downloads ?? shell.downloads
         self.shell = shell
         self.reminderPrefs = reminderPrefs
         self.path = PathModel(repository: resolved?.repository ?? UnavailablePathRepository())
         self.banner = UpdateBannerModel()
+        // Read on the next main-queue turn, never inside the coordinator's own publish (it may be asked again here).
+        watchingDownloads = self.downloads?.$statuses
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                Task { @MainActor [weak self] in await self?.downloadsChanged() }
+            }
     }
 
     // MARK: Bootstrap
@@ -76,18 +92,18 @@ public final class PathHostModel: ObservableObject {
         var shown = bootstrap.course
         if let course = bootstrap.course, let services = services, !services.isDownloaded(course) {
             if let older = services.newestDownloaded(course.code, course.version) {
-                cancelDownload()
-                download = nil
+                stopWatchingFirstDownload()
                 shown = older
                 updateArrived(course, older: older, unitKey: bootstrap.position?.unitKey)
             } else {
                 missing = true
-                if downloadingCourse != course { startDownload(course) }
+                if downloadingCourse != course { startDownload(course, unitKey: bootstrap.position?.unitKey) }
             }
         } else {
-            cancelDownload()
-            download = nil
+            stopWatchingFirstDownload()
             updateConsent = nil
+            // The app has moved onto the version: its finished download leaves the banner.
+            if let course = bootstrap.course { downloads?.finished(course) }
         }
         await path.refresh(bootstrap: bootstrap)
         if !missing, let course = shown, let services = services {
@@ -106,7 +122,7 @@ public final class PathHostModel: ObservableObject {
     /// one in the window and removes what fell out. Runs in the background.
     private func keepDownloadsInLine(_ course: CourseRef, unitKey: String?) {
         guard let offline = services?.offline else { return }
-        syncTask = Task.detached(priority: .utility) {
+        Task.detached(priority: .utility) {
             await offline.sync(course: course, currentUnitKey: unitKey)
         }
     }
@@ -155,29 +171,52 @@ public final class PathHostModel: ObservableObject {
 
     private func updateArrived(_ course: CourseRef, older: CourseRef, unitKey: String?) {
         guard let services = services, updatingCourse != course else { return }
+        // Already agreed to (or kept from an earlier launch): the app's downloads carry it on.
+        if let kept = downloads?.job(courseCode: course.code), kept.course == course, !kept.cancelled {
+            updatingCourse = course
+            updateConsent = nil
+            return
+        }
         switch UpdateDownloadPolicy.decide(firstDownload: false, network: services.network()) {
         case .download:
             updateConsent = nil
-            startBackgroundUpdate(course, unitKey: unitKey)
+            // Moved without the learner's agreement: it may only use Wi-Fi.
+            startBackgroundUpdate(course, unitKey: unitKey, unmeteredOnly: true)
         case .ask:
+            // The tabs' banner offers it (Download) until it is agreed to, "Not now" included.
+            downloads?.awaitApproval(course)
             guard declinedUpdate != course, updateConsent?.course != course else { return }
-            updateConsent = UpdateDownloadConsent(course: course, sizeLine: nil)
-            guard let offline = services.offline else { return }
-            Task { @MainActor [weak self] in
-                let size = await offline.updateSize(course: course, current: older, currentUnitKey: unitKey)
-                guard let self = self, self.updateConsent?.course == course else { return }
-                self.updateConsent = UpdateDownloadConsent(course: course, sizeLine: DownloadChoiceOptions.updateSizeLine(size))
-            }
+            askForUpdate(course, older: older, unitKey: unitKey)
         case .wait:
             break
         }
+    }
+
+    /// The update prompt, with its size once it is worked out.
+    private func askForUpdate(_ course: CourseRef, older: CourseRef?, unitKey: String?) {
+        updateConsent = UpdateDownloadConsent(course: course, sizeLine: nil)
+        guard let offline = services?.offline else { return }
+        Task { @MainActor [weak self] in
+            let size = await offline.updateSize(course: course, current: older, currentUnitKey: unitKey)
+            guard let self = self, self.updateConsent?.course == course else { return }
+            self.updateConsent = UpdateDownloadConsent(course: course, sizeLine: DownloadChoiceOptions.updateSizeLine(size))
+        }
+    }
+
+    /// "Download" on the tabs' banner: the update prompt again, with its size (Android `reviewUpdate`).
+    public func reviewUpdate() {
+        guard let course = shell?.course, let services = services, !services.isDownloaded(course),
+              updatingCourse != course else { return }
+        declinedUpdate = nil
+        guard updateConsent?.course != course else { return }
+        askForUpdate(course, older: services.newestDownloaded(course.code, course.version), unitKey: shell?.bootstrap?.position?.unitKey)
     }
 
     /// "Download" on the update prompt.
     public func acceptUpdateDownload() {
         guard let consent = updateConsent else { return }
         updateConsent = nil
-        startBackgroundUpdate(consent.course, unitKey: shell?.bootstrap?.position?.unitKey)
+        startBackgroundUpdate(consent.course, unitKey: shell?.bootstrap?.position?.unitKey, unmeteredOnly: false)
     }
 
     /// "Not now" on the update prompt: the older version stays in use; asked again next launch.
@@ -186,27 +225,12 @@ public final class PathHostModel: ObservableObject {
         updateConsent = nil
     }
 
-    /// Downloads a newer pinned version without blocking the path, then reloads onto it.
-    private func startBackgroundUpdate(_ course: CourseRef, unitKey: String?) {
-        guard let services = services else { return }
+    /// Hands a newer pinned version to the app's downloads without blocking the path; `downloadsChanged` reloads onto
+    /// it once it is on the device.
+    private func startBackgroundUpdate(_ course: CourseRef, unitKey: String?, unmeteredOnly: Bool) {
+        guard let downloads = downloads else { return }
         updatingCourse = course
-        Task { @MainActor [weak self] in
-            var ok = true
-            do {
-                if let offline = services.offline {
-                    try await offline.downloadVersion(course: course, currentUnitKey: unitKey)
-                } else {
-                    try await services.download(course, { _ in })
-                }
-            } catch {
-                ok = false
-            }
-            guard let self = self, self.updatingCourse == course else { return }
-            self.updatingCourse = nil
-            if ok, services.isDownloaded(course), let bootstrap = self.shell?.bootstrap, bootstrap.course == course {
-                await self.bootstrapChanged(bootstrap)
-            }
-        }
+        downloads.enqueue(course, kind: .update, currentUnitKey: unitKey, unmeteredOnly: unmeteredOnly)
     }
 
     /// On Wi-Fi, an offered roll-forward's version downloads ahead in the background, so Update is quick; the
@@ -223,57 +247,89 @@ public final class PathHostModel: ObservableObject {
         }
     }
 
-    /// Try again after a failed download.
-    public func retryDownload() {
-        guard let course = shell?.course, let services = services, !services.isDownloaded(course) else { return }
-        downloadingCourse = nil
-        unverifiedDownloads = 0
-        startDownload(course)
-    }
+    // MARK: First download
 
-    private func cancelDownload() {
-        downloadTask?.cancel()
-        downloadTask = nil
-        downloadingCourse = nil
-    }
-
-    private func startDownload(_ course: CourseRef) {
-        guard let services = services else { return }
-        downloadTask?.cancel()
-        downloadingCourse = course
-        download = .downloading(done: 0, total: 0)
-        downloadTask = Task { @MainActor [weak self] in
-            do {
-                try await services.download(course, { progress in
-                    Task { @MainActor [weak self] in self?.downloadProgressed(progress, course: course) }
-                })
-                guard let self = self, self.downloadingCourse == course else { return }
-                if !services.isDownloaded(course) {
-                    // Finished, yet the files don't verify on disk: retry a bounded number of times, then offer Try again.
-                    self.unverifiedDownloads += 1
-                    if self.unverifiedDownloads < PathHostModel.maxUnverifiedDownloads {
-                        self.startDownload(course)
-                    } else {
-                        self.downloadTask = nil
-                        self.download = .failed
-                    }
-                    return
-                }
-                self.unverifiedDownloads = 0
-                self.downloadingCourse = nil
-                self.downloadTask = nil
-                self.download = nil
-                if let bootstrap = self.shell?.bootstrap { await self.bootstrapChanged(bootstrap) }
-            } catch {
-                guard let self = self, self.downloadingCourse == course, !(error is CancellationError) else { return }
-                self.download = .failed
-            }
+    /// A button on the path's download status.
+    public func downloadAction(_ action: PathDownloadAction) {
+        switch action {
+        case .tryNow:
+            if let course = downloadingCourse { downloads?.tryNow(course) }
+        case .tryAgain:
+            retryDownload()
+        case .downloadNow:
+            if let course = downloadingCourse { downloads?.resume(course) }
         }
     }
 
-    private func downloadProgressed(_ progress: DownloadProgress, course: CourseRef) {
-        guard downloadingCourse == course else { return }
-        download = CourseDownloadPhase(progress)
+    /// Try again after a failed download.
+    public func retryDownload() {
+        guard let course = shell?.course, let services = services, !services.isDownloaded(course) else { return }
+        unverifiedDownloads = 0
+        if downloadingCourse == course, downloads?.state(of: course) == .failed {
+            downloads?.tryNow(course)
+        } else {
+            startDownload(course, unitKey: shell?.bootstrap?.position?.unitKey)
+        }
+        firstDownloadChanged()
+    }
+
+    private func stopWatchingFirstDownload() {
+        downloadingCourse = nil
+        downloadingUnitKey = nil
+        lastFirstState = nil
+        download = nil
+    }
+
+    /// A course with nothing on the device downloads at once (a first download doesn't ask), under the saved choice.
+    private func startDownload(_ course: CourseRef, unitKey: String?) {
+        downloadingCourse = course
+        downloadingUnitKey = unitKey
+        lastFirstState = nil
+        downloads?.enqueue(course, kind: .first, currentUnitKey: unitKey)
+        download = downloads?.state(of: course) ?? .queued
+    }
+
+    /// The app's downloads moved on: show the first download's state, and move onto a version once it is on the device.
+    func downloadsChanged() async {
+        if let course = updatingCourse, let state = downloads?.state(of: course) {
+            if state == .complete {
+                updatingCourse = nil
+                if let services = services, services.isDownloaded(course), let bootstrap = shell?.bootstrap,
+                   bootstrap.course == course {
+                    await bootstrapChanged(bootstrap)
+                }
+            }
+        }
+        guard let course = downloadingCourse, let downloads = downloads, let state = downloads.state(of: course) else { return }
+        // Try again (here or on the tabs' banner): the on-disk check gets its retries afresh.
+        if lastFirstState == .failed, state != .failed { unverifiedDownloads = 0 }
+        lastFirstState = state
+        guard state == .complete else {
+            firstDownloadChanged()
+            return
+        }
+        guard let services = services else { return }
+        if !services.isDownloaded(course) {
+            // Finished, yet the files don't verify on disk: retry a bounded number of times, then offer Try again.
+            unverifiedDownloads += 1
+            if unverifiedDownloads < PathHostModel.maxUnverifiedDownloads {
+                downloads.enqueue(course, kind: .first, currentUnitKey: downloadingUnitKey)
+            } else {
+                downloads.markFailed(course, kind: .first, currentUnitKey: downloadingUnitKey)
+            }
+            firstDownloadChanged()
+            lastFirstState = download
+            return
+        }
+        unverifiedDownloads = 0
+        stopWatchingFirstDownload()
+        if let bootstrap = shell?.bootstrap { await bootstrapChanged(bootstrap) }
+    }
+
+    /// The path's status follows the first download's state.
+    private func firstDownloadChanged() {
+        guard let course = downloadingCourse else { return }
+        download = downloads?.state(of: course) ?? download
     }
 
     // MARK: Stow
@@ -326,10 +382,19 @@ public final class PathHostModel: ObservableObject {
     }
 
     /// Confirm tapped: download, roll the pin forward, and take the new bootstrap. A failure shows on the banner.
+    /// The new version downloads through the app's downloads (its progress shows on the tabs' banner), then the
+    /// roll-forward is applied (Android: an accepted update is moved onto once it is on the device).
     @discardableResult
     public func confirmRollForward() -> Task<Void, Never>? {
         guard let services = services, let shell = shell, let code = shell.course?.code else { return nil }
+        let downloads = self.downloads
         return banner.confirm { offer, onProgress in
+            if let downloads = downloads {
+                let next = CourseRef(code: code, version: offer.version, manifestSha256: offer.manifestSha256)
+                // Where the learner lands in the new version, so the saved choice's window is downloaded around it.
+                let unitKey = (try? await services.rollForwardPreview(code, offer.version))?.to?.unitKey
+                try await downloads.download(next, kind: .update, currentUnitKey: unitKey)
+            }
             let next = try await services.applyUpdate(code, offer, onProgress)
             await shell.apply(next)
         }

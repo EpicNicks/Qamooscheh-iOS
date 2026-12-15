@@ -45,18 +45,21 @@ struct RootTabView: View {
     /// - Parameters:
     ///   - app: the production services; nil renders every tab's empty state (previews, snapshot tests).
     ///   - onboarding: the service behind the Learn tab's course switcher.
+    ///   - downloads: the app's one course download coordinator (the tabs' banner and the Learn tab use it).
     ///   - onSignedOut: called after sign-out or an expired session, so the app can show login again.
     init(
         lessons: LessonEnvironment? = nil,
         app: AppEnvironment? = nil,
         onboarding: OnboardingService? = nil,
+        downloads: AppCourseDownloads? = nil,
         onSignedOut: @escaping @MainActor @Sendable () -> Void = {},
         initialTab: AppTab = .learn
     ) {
         self.lessons = lessons
         self.app = app
         _rejections = StateObject(wrappedValue: RejectionBannerModel(source: lessons?.rejections))
-        _shell = StateObject(wrappedValue: SignedInShell(app: app, onboarding: onboarding, onSignedOut: onSignedOut))
+        _shell = StateObject(wrappedValue: SignedInShell(
+            app: app, onboarding: onboarding, downloads: downloads, onSignedOut: onSignedOut))
         _selection = State(initialValue: initialTab)
     }
 

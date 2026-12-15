@@ -5,30 +5,18 @@ import QDomain
 
 // SwiftUI-free rules for the Path screen (Android PathScreen.kt + PathViewModel.kt's PathContent half).
 
-/// Where the pinned course's download stands (Android CourseDownloadState, minus Complete: no phase means
-/// the content is on the device).
-public enum CourseDownloadPhase: Equatable, Sendable {
-    case waiting
-    case downloading(done: Int, total: Int)
-    case failed
-
-    /// A `CourseDownloader` progress callback as a phase.
-    public init(_ progress: DownloadProgress) {
-        self = .downloading(done: progress.done, total: progress.discovered)
-    }
-}
-
 /// Which of the screen's four bodies shows.
 public enum PathScreenPhase: Equatable, Sendable {
     case loading
-    case downloading(CourseDownloadPhase)
+    /// A first download: nothing of the course is on the device, so there is no road to show yet.
+    case downloading(CourseDownloadState)
     case failed
     case ready
 }
 
 /// Android PathScreen's `when`: no course is still "loading"; an unfinished download comes before a read
 /// failure or the road; then the read result.
-public func pathScreenPhase(status: PathLoadStatus, download: CourseDownloadPhase?) -> PathScreenPhase {
+public func pathScreenPhase(status: PathLoadStatus, download: CourseDownloadState?) -> PathScreenPhase {
     if status == .noCourse { return .loading }
     if let download = download { return .downloading(download) }
     switch status {
@@ -38,27 +26,60 @@ public func pathScreenPhase(status: PathLoadStatus, download: CourseDownloadPhas
     }
 }
 
+/// The button the path's download status offers (Android `DownloadingCourse`).
+public enum PathDownloadAction: Equatable, Sendable {
+    /// A download waiting for a connection or a retry starts at once.
+    case tryNow
+    /// A failed download starts over.
+    case tryAgain
+    /// A cancelled download: there is nothing to use without it, so it can be asked for again at once.
+    case downloadNow
+
+    public var label: String {
+        switch self {
+        case .tryNow: return CourseDownloadAction.tryNow.label
+        case .tryAgain: return CourseDownloadAction.tryAgain.label
+        case .downloadNow: return PathScreenCopy.downloadNow
+        }
+    }
+}
+
+/// What the path shows in place of the road while a first download runs (Android `DownloadingCourse`): the state in
+/// plain words and its button. The count and the progress bar are the tabs' banner's.
+public struct PathDownloadStatus: Equatable, Sendable {
+    public var text: String
+    /// Shown as an error, not beside a spinner.
+    public var isError: Bool
+    public var action: PathDownloadAction?
+
+    public init(text: String, isError: Bool = false, action: PathDownloadAction? = nil) {
+        self.text = text
+        self.isError = isError
+        self.action = action
+    }
+
+    public init(_ state: CourseDownloadState) {
+        switch state {
+        case .failed:
+            self.init(text: state.label, isError: true, action: .tryAgain)
+        case .waiting:
+            self.init(text: state.label, action: .tryNow)
+        case .cancelled:
+            self.init(text: PathScreenCopy.downloadCancelled, action: .downloadNow)
+        case .downloading:
+            self.init(text: CourseDownloadState.queued.label)
+        case .complete, .queued, .awaitingApproval:
+            self.init(text: state.label)
+        }
+    }
+}
+
 public enum PathScreenCopy {
     public static let loading = "Loading your course\u{2026}"
     public static let readFailed = "Couldn't read this course from the device."
-    public static let downloadFailed = "Couldn't download this course."
-    public static let tryAgain = "Try again"
-    public static let waiting = "Waiting for a connection to download your course\u{2026}"
+    public static let downloadCancelled = "Download cancelled."
+    public static let downloadNow = "Download now"
     public static let jumpToCurrent = "Jump to current lesson"
-
-    /// "Downloading your course... 3 of 40", or without the count until the total is known.
-    public static func downloading(done: Int, total: Int) -> String {
-        total > 0 ? "Downloading your course\u{2026} \(done) of \(total)" : "Downloading your course\u{2026}"
-    }
-
-    /// The line under the spinner (or the error, for a failed download).
-    public static func message(for download: CourseDownloadPhase) -> String {
-        switch download {
-        case .failed: return downloadFailed
-        case .waiting: return waiting
-        case let .downloading(done, total): return downloading(done: done, total: total)
-        }
-    }
 
     public static func reviewUnitVocabulary(_ title: String) -> String {
         "Review vocabulary: \(title)"
