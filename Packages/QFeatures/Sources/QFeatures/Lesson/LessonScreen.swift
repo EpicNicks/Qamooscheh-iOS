@@ -41,6 +41,7 @@ public struct LessonScreen: View {
         let p = screenPalette(colorScheme)
         let leaving = session.confirmingLeave && (session.phase == .active || session.phase == .checkpointReady)
         let volumeWarning = session.phase == .active && !leaving ? session.volumeWarning : nil
+        let vowelMarksOffer = session.vowelMarksOffer && session.phase == .active && !leaving
         let exit: () -> Void = { session.leave(); onExit() }
         ZStack {
             Color(argb: p.bg).ignoresSafeArea()
@@ -79,7 +80,7 @@ public struct LessonScreen: View {
                 }
             }
             // The dialog is the only thing VoiceOver can reach while it is up.
-            .accessibilityHidden(leaving || volumeWarning != nil)
+            .accessibilityHidden(leaving || volumeWarning != nil || vowelMarksOffer)
             if leaving {
                 if session.setup.isCheckpoint {
                     LeaveCheckpointModal(onKeepGoing: { session.confirmingLeave = false }, onLeave: exit)
@@ -95,6 +96,12 @@ public struct LessonScreen: View {
                     onIgnoreOnce: { session.ignoreLowVolumeOnce() },
                     onIgnoreForLesson: { session.ignoreLowVolumeForLesson() },
                     onDismiss: { session.dismissVolumeWarning() }
+                )
+            }
+            if vowelMarksOffer {
+                VowelMarksOfferDialog(
+                    onTurnOff: { session.answerVowelMarksOffer(turnOff: true) },
+                    onKeep: { session.answerVowelMarksOffer(turnOff: false) }
                 )
             }
         }

@@ -133,11 +133,14 @@ public protocol LessonSetupLoading: Sendable {
     func saveScriptMode(_ mode: ScriptMode) async
     /// Which recordings a lesson in `courseCode` plays: its lexemes and voice order. `.none` when unknown.
     func lessonAudio(courseCode: String) async -> LessonAudio
+    /// Where the route's lesson sits on the path (0 is the first unit); nil when unknown.
+    func unitIndex(for route: LessonRoute) async -> Int?
 }
 
 public extension LessonSetupLoading {
     func remixCloze(for route: LessonRoute) async throws -> RemixClozePool? { return nil }
     func lessonAudio(courseCode: String) async -> LessonAudio { return .none }
+    func unitIndex(for route: LessonRoute) async -> Int? { return nil }
 }
 
 /// The exercises of a remix's lessons and the words its fill-in-the-blank cards are cut from, due words first (`remixClozeTags`).
@@ -200,6 +203,8 @@ public struct LessonEnvironment {
     public var dismissRejections: @Sendable (String, [String]) async -> Void
     /// The background rejections for the banner; nil shows none.
     public var rejections: RejectionSource?
+    /// Whether the one-time vowel-marks offer was answered, and where its answer goes; nil never offers it.
+    public var vowelMarksOffer: VowelMarksOfferSource?
 
     public init(
         loader: LessonSetupLoading,
@@ -219,8 +224,10 @@ public struct LessonEnvironment {
         effects: FeedbackEffects? = nil,
         sendReport: ((SubmitExerciseReportRequest) async throws -> Void)? = nil,
         dismissRejections: @escaping @Sendable (String, [String]) async -> Void = { _, _ in },
-        rejections: RejectionSource? = nil
+        rejections: RejectionSource? = nil,
+        vowelMarksOffer: VowelMarksOfferSource? = nil
     ) {
+        self.vowelMarksOffer = vowelMarksOffer
         self.dismissRejections = dismissRejections
         self.rejections = rejections
         self.loader = loader
@@ -332,6 +339,7 @@ public struct LessonEnvironment {
         // A checkpoint with nothing left to test is still submitted, to move the learner on.
         if setup.instances.isEmpty && setup.checkpoint?.requiresTest != false { return nil }
         if route.checkpointSummary != nil { setup.checkpointSummary = route.checkpointSummary }
+        let offerVowelMarks = await shouldOfferVowelMarks(route: route, setup: setup, userId: id)
         let prefs = prefsStore.current(userId: id)
         let server = await loader.serverPrefs()
         let audio = await loader.lessonAudio(courseCode: setup.courseCode)
@@ -373,7 +381,8 @@ public struct LessonEnvironment {
             practiceDraft: practiceDraft,
             onLessonCounted: { _ = store.update(userId: id) { $0.lessonsCompleted += 1 } },
             loadExtras: loadExtras,
-            savePrefs: { next in _ = store.update(userId: id) { $0 = next } },
+            // The session's snapshot predates any sync since it opened: the sync's own bookkeeping is kept as stored.
+            savePrefs: { next in _ = store.update(userId: id) { $0 = next.keepingSyncState(of: $0) } },
             saveScriptMode: { mode in Task { await loader.saveScriptMode(mode) } },
             courseHints: courseHints,
             onFeedback: onFeedback,
@@ -384,9 +393,30 @@ public struct LessonEnvironment {
             audio: audio,
             submitCheckpoint: checkpointSend,
             onRejectionShown: { ids in Task { await dismiss(id, ids) } },
-            checkpointDraft: checkpointDraft
+            checkpointDraft: checkpointDraft,
+            answerVowelMarksOffer: { [vowelMarksOffer] turnOff in
+                guard let offer = vowelMarksOffer else { return }
+                let course = setup.courseCode
+                Task { await offer.answer(id, course, turnOff) }
+            }
         )
-        return LessonSession(setup: setup, prefs: prefs, serverPrefs: server, dependencies: deps)
+        return LessonSession(
+            setup: setup, prefs: prefs, serverPrefs: server, dependencies: deps, offerVowelMarks: offerVowelMarks)
+    }
+
+    /// The vowel-marks offer comes before a journey Parsle from unit 2 on, while the marks are on, once the server has
+    /// said it wasn't answered on this account (ledger vowel-marks-offer-trigger). Offline it waits for another day.
+    func shouldOfferVowelMarks(route: LessonRoute, setup: LessonSetup, userId: String) async -> Bool {
+        guard let offer = vowelMarksOffer,
+              VowelMarksOfferRule.routeQualifies(route, setup: setup),
+              VowelMarksOfferRule.stillWanted(prefsStore.current(userId: userId), courseCode: setup.courseCode),
+              let unit = await loader.unitIndex(for: route), unit >= 1 else { return false }
+        let answered = await VowelMarksOfferRule.withTimeout(seconds: 3) {
+            await offer.answered(userId, setup.courseCode)
+        }
+        guard answered == false else { return false }
+        // The lookup synced: marks the learner turned off on another device are off here now.
+        return VowelMarksOfferRule.stillWanted(prefsStore.current(userId: userId), courseCode: setup.courseCode)
     }
 }
 

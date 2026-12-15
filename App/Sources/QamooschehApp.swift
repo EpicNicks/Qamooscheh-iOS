@@ -53,6 +53,7 @@ struct QamooschehApp: App {
             baseURL: baseURL, clientHeader: clientHeader, store: auth.store, loader: loader,
             onCheckpointSubmitted: { response in CheckpointRefresh.announce(response) })
         sharedQueue.install(into: &lessonEnvironment)
+        lessonEnvironment.vowelMarksOffer = appEnvironment.displayPrefs.map(VowelMarksOfferSource.sync)
         // A submitted lesson moves the cursor (and may clear a stowed lesson): tell the Learn tab.
         let submitLesson = lessonEnvironment.submit
         lessonEnvironment.submit = { userId, session in

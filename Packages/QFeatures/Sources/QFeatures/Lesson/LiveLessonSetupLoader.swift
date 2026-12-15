@@ -58,6 +58,8 @@ public struct LessonContentSource: Sendable {
     public var findSkill: @Sendable (_ course: CourseRef, _ skillKey: String) throws -> String?
     /// Fetches what a read will need when it isn't on the device (online); a no-op for a store on disk only.
     public var prepare: @Sendable (_ course: CourseRef, _ need: LessonContentNeed) async -> Void
+    /// The path's units in order; nil when the path isn't on disk.
+    public var unitKeys: @Sendable (_ course: CourseRef) throws -> [String]?
 
     public init(
         skill: @escaping @Sendable (CourseRef, String, String) throws -> SkillArtifact?,
@@ -66,9 +68,11 @@ public struct LessonContentSource: Sendable {
         isDownloaded: @escaping @Sendable (CourseRef) -> Bool = { _ in true },
         newestDownloaded: @escaping @Sendable (String, Int) -> CourseRef? = { _, _ in nil },
         findSkill: @escaping @Sendable (CourseRef, String) throws -> String? = { _, _ in nil },
-        prepare: @escaping @Sendable (CourseRef, LessonContentNeed) async -> Void = { _, _ in }
+        prepare: @escaping @Sendable (CourseRef, LessonContentNeed) async -> Void = { _, _ in },
+        unitKeys: @escaping @Sendable (CourseRef) throws -> [String]? = { _ in nil }
     ) {
         self.prepare = prepare
+        self.unitKeys = unitKeys
         self.skill = skill
         self.skillAtPath = skillAtPath
         self.themes = themes
@@ -93,7 +97,8 @@ public struct LessonContentSource: Sendable {
                 case .skills(let refs): await reader.prefetchSkills(course, skills: refs)
                 case .themeLessons: await reader.prefetchThemeLessons(course)
                 }
-            }
+            },
+            unitKeys: { course in try reader.pathUnits(course)?.map { $0.unitKey } }
         )
     }
 
@@ -254,6 +259,15 @@ public struct LiveLessonSetupLoader: LessonSetupLoading {
             return await practiceSetup(course: onDisk, unitKey: unitKey, skillKey: route.skillKey, skill: skill, graded: graded)
         }
         return try await plannedSetup(route, pin: pin, onDisk: onDisk)
+    }
+
+    /// Where the route's lesson sits on the path: 0 for the first unit. Nil when that can't be read from disk.
+    public func unitIndex(for route: LessonRoute) async -> Int? {
+        guard let pin = try? await course() else { return nil }
+        let onDisk = content.contentCourse(pin)
+        guard let units = (try? content.unitKeys(onDisk)) ?? nil,
+              let unitKey = route.unitKey ?? ((try? content.findSkill(onDisk, route.skillKey)) ?? nil) else { return nil }
+        return units.firstIndex(of: unitKey)
     }
 
     public func serverPrefs() async -> LessonServerPrefs {

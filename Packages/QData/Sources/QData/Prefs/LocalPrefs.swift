@@ -67,8 +67,27 @@ public struct LocalPrefs: Codable, Equatable, Sendable {
     /// What the last saved-words and topics Repacks held (`RemixContents` raw values), so the next one opens on it; nil before a first choice.
     public var savedRemixContents: String?
     public var lessonRemixContents: String?
+    /// Reading aids (`DisplayField` raw values) changed here and not yet sent to /v1/prefs/display, plus
+    /// `DisplayField.offerMarker(courseCode:)` for an offer answer not yet sent. `DisplayPrefsSync` sends them; a pull
+    /// never overwrites a pending field.
+    public var displayPrefsPending: Set<String> = []
+    /// This device's reading aids, set before they synced, were uploaded once (ledger display-prefs-local-migration).
+    public var displayPrefsMigrated = false
+    /// Courses whose one-time "turn off vowel marks?" offer (Qamooscheh-Android#180) was answered, here or (as the
+    /// server said) on another device.
+    public var vowelMarksOfferAnswered: Set<String> = []
 
     public init() {}
+
+    /// `self` with the sync's own bookkeeping taken from `current`: for a write of a whole snapshot (the lesson's
+    /// settings) that was read before the sync last changed it.
+    public func keepingSyncState(of current: LocalPrefs) -> LocalPrefs {
+        var merged = self
+        merged.displayPrefsPending = current.displayPrefsPending
+        merged.displayPrefsMigrated = current.displayPrefsMigrated
+        merged.vowelMarksOfferAnswered = current.vowelMarksOfferAnswered
+        return merged
+    }
 
     enum CodingKeys: String, CodingKey {
         case suppressSkipWarning, persianInputMethod, japaneseInputMethod, deviceInputEnabled
@@ -80,6 +99,7 @@ public struct LocalPrefs: Codable, Equatable, Sendable {
         case reviewPromptShown, notificationPermissionAsked
         case reminderEnabled, reminderHour, reminderMinute
         case savedRemixContents, lessonRemixContents
+        case displayPrefsPending, displayPrefsMigrated, vowelMarksOfferAnswered
     }
 
     public init(from decoder: Decoder) throws {
@@ -120,12 +140,40 @@ public struct LocalPrefs: Codable, Equatable, Sendable {
         reminderMinute = min(59, max(0, value(.reminderMinute, d.reminderMinute)))
         savedRemixContents = value(.savedRemixContents, d.savedRemixContents)
         lessonRemixContents = value(.lessonRemixContents, d.lessonRemixContents)
+        displayPrefsPending = value(.displayPrefsPending, d.displayPrefsPending)
+        displayPrefsMigrated = value(.displayPrefsMigrated, d.displayPrefsMigrated)
+        vowelMarksOfferAnswered = value(.vowelMarksOfferAnswered, d.vowelMarksOfferAnswered)
     }
 }
 
-/// Per-user, device-only prefs in UserDefaults (inject a suite for tests).
-/// Never sent to the server.
+/// The lesson reading aids that sync across devices (/v1/prefs/display, API_SPEC.md §2.19). A value the server holds
+/// as nil was never chosen, and `defaultValue` (what a fresh `LocalPrefs` holds) applies.
+public enum DisplayField: String, CaseIterable, Sendable {
+    case showFurigana, showRomanizationHints, showTranslationHints, showNativeHints, showVowelMarks, showSentenceRomanization
+
+    public var keyPath: WritableKeyPath<LocalPrefs, Bool> {
+        switch self {
+        case .showFurigana: return \.showFurigana
+        case .showRomanizationHints: return \.showRomanizationHints
+        case .showTranslationHints: return \.showTranslationHints
+        case .showNativeHints: return \.showNativeHints
+        case .showVowelMarks: return \.showVowelMarks
+        case .showSentenceRomanization: return \.showSentenceRomanization
+        }
+    }
+
+    public var defaultValue: Bool { LocalPrefs()[keyPath: keyPath] }
+
+    /// The pending marker for `courseCode`'s offer answer not yet sent.
+    public static func offerMarker(courseCode: String) -> String { "vowelMarksOffer:\(courseCode)" }
+}
+
+/// Per-user prefs in UserDefaults (inject a suite for tests). The reading aids (`DisplayField`) are also synced by
+/// `DisplayPrefsSync`; everything else never leaves the device.
 public final class LocalPrefsStore: @unchecked Sendable {
+    /// Posted (userInfo "userId") after `update` changes a reading aid, so `DisplayPrefsSync` sends it.
+    public static let displayPrefsChanged = Notification.Name("QamooschehDisplayPrefsChanged")
+
     private let defaults: UserDefaults
     private let lock = NSLock()
 
@@ -140,9 +188,31 @@ public final class LocalPrefsStore: @unchecked Sendable {
         return read(userId)
     }
 
-    /// Applies `change` to the stored prefs atomically and returns the result.
+    /// Applies the learner's `change` to the stored prefs atomically and returns the result. A reading aid it changes
+    /// is marked pending and `displayPrefsChanged` is posted.
     @discardableResult
     public func update(userId: String, _ change: (inout LocalPrefs) -> Void) -> LocalPrefs {
+        var displayChanged = false
+        let prefs = write(userId) { prefs in
+            let before = prefs
+            change(&prefs)
+            let changed = DisplayField.allCases.filter { before[keyPath: $0.keyPath] != prefs[keyPath: $0.keyPath] }
+            prefs.displayPrefsPending.formUnion(changed.map { $0.rawValue })
+            displayChanged = !changed.isEmpty
+        }
+        if displayChanged {
+            NotificationCenter.default.post(name: Self.displayPrefsChanged, object: nil, userInfo: ["userId": userId])
+        }
+        return prefs
+    }
+
+    /// A change that isn't the learner's own (the server's values landing): nothing is marked to send back.
+    @discardableResult
+    public func updateFromSync(userId: String, _ change: (inout LocalPrefs) -> Void) -> LocalPrefs {
+        write(userId, change)
+    }
+
+    private func write(_ userId: String, _ change: (inout LocalPrefs) -> Void) -> LocalPrefs {
         lock.lock()
         defer { lock.unlock() }
         var prefs = read(userId)
