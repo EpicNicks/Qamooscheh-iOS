@@ -32,7 +32,7 @@ final class JourneyPlaybackTests: XCTestCase {
             }
             ticks.count += 1
         })
-        await anim.drawEdges([ab1, ab2])
+        await anim.drawEdges([ab1, ab2], storyKeys: [])
         XCTAssertEqual(model.reveal.edgeProgress[ab1], 1)
         XCTAssertEqual(model.reveal.edgeProgress[ab2], 1)
         XCTAssertEqual(ticks.count, 8)

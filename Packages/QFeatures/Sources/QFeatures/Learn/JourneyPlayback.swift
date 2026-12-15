@@ -86,7 +86,8 @@ public final class RoadJourneyAnimator: JourneyAnimator {
         self.sleep = sleep
     }
 
-    public func drawEdges(_ edges: [JourneyEdge]) async {
+    /// The story branches (`storyKeys`) are not drawn by this road yet; only the edges play.
+    public func drawEdges(_ edges: [JourneyEdge], storyKeys: [String]) async {
         for edge in edges {
             model.setProgress(edge, 0)
             for step in 1...max(edgeFrames, 1) {
