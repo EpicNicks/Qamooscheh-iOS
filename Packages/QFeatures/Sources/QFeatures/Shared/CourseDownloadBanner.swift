@@ -44,6 +44,26 @@ public func courseDownloadAnnouncement(from old: CourseDownloadState?, to new: C
     return new.label
 }
 
+/// The app's one VoiceOver voice for the banner: each tab shows its own banner, but a change is said once, by the
+/// shell, and never while a lesson (or another full-screen flow) covers the tabs. A change made under the cover is
+/// taken in silently, so it isn't said late when the cover goes.
+public struct CourseDownloadAnnouncer: Equatable, Sendable {
+    private var last: CourseDownloadState?
+    private var started = false
+
+    public init() {}
+
+    /// The line to say for the banner now showing `state`, or nil. The first state seen is where it starts, not a change.
+    public mutating func next(_ state: CourseDownloadState?, covered: Bool) -> String? {
+        let old = last
+        let wasStarted = started
+        last = state
+        started = true
+        guard wasStarted, !covered else { return nil }
+        return courseDownloadAnnouncement(from: old, to: state)
+    }
+}
+
 /// A state without its counts.
 private func courseDownloadStep(_ state: CourseDownloadState) -> String {
     switch state {
@@ -149,23 +169,15 @@ private struct IndeterminateBar: View {
     }
 }
 
-/// The banner for the active course, wired to the app's downloads. VoiceOver hears each change of state once.
+/// The banner for the active course, wired to the app's downloads. Its changes are announced by the shell
+/// (`courseDownloadAnnouncements`), not here: every visited tab keeps its own slot.
 struct CourseDownloadBannerSlot: View {
     @ObservedObject var shell: SignedInShell
     @ObservedObject var downloads: CourseDownloadCoordinator
 
     var body: some View {
-        let status = courseDownloadBannerStatus(downloads.statuses, course: shell.course)
-        // A stack, not a Group: it stays in the hierarchy with no banner, so the change that empties it is still heard.
-        VStack(spacing: 0) {
-            if let status = status {
-                CourseDownloadBanner(state: status.state, onAction: { action in act(action, on: status.course) })
-            }
-        }
-        .onChange(of: status?.state) { old, new in
-            if let line = courseDownloadAnnouncement(from: old, to: new) {
-                AccessibilityNotification.Announcement(line).post()
-            }
+        if let status = courseDownloadBannerStatus(downloads.statuses, course: shell.course) {
+            CourseDownloadBanner(state: status.state, onAction: { action in act(action, on: status.course) })
         }
     }
 
@@ -185,6 +197,40 @@ extension View {
         safeAreaInset(edge: .top, spacing: 0) {
             if let downloads = shell.downloads {
                 CourseDownloadBannerSlot(shell: shell, downloads: downloads)
+            }
+        }
+    }
+}
+
+/// Says the banner's changes of state, once for the whole app.
+private struct CourseDownloadAnnouncements: View {
+    @ObservedObject var shell: SignedInShell
+    @ObservedObject var downloads: CourseDownloadCoordinator
+    let covered: Bool
+
+    @State private var announcer = CourseDownloadAnnouncer()
+
+    var body: some View {
+        let state = courseDownloadBannerStatus(downloads.statuses, course: shell.course)?.state
+        Color.clear
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
+            .onAppear { _ = announcer.next(state, covered: covered) }
+            .onChange(of: state) { _, new in
+                if let line = announcer.next(new, covered: covered) {
+                    AccessibilityNotification.Announcement(line).post()
+                }
+            }
+    }
+}
+
+public extension View {
+    /// VoiceOver hears the tabs' download banner change once, here (the shell, not each tab), and not while
+    /// `covered` (a lesson over the tabs).
+    func courseDownloadAnnouncements(_ shell: SignedInShell, covered: Bool) -> some View {
+        background {
+            if let downloads = shell.downloads {
+                CourseDownloadAnnouncements(shell: shell, downloads: downloads, covered: covered)
             }
         }
     }

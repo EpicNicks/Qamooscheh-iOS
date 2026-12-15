@@ -49,6 +49,12 @@ public final class PathHostModel: ObservableObject {
     static let maxUnverifiedDownloads = 2
     /// A course update downloading in the background (the older version stays in use meanwhile).
     private var updatingCourse: CourseRef?
+    /// The update's unit and whether it keeps to Wi-Fi, for its retries after a failed on-disk check.
+    private var updatingUnitKey: String?
+    private var updatingUnmeteredOnly = false
+    /// The update's state as last seen, and its finished-but-unverified downloads (the first download's rule).
+    private var lastUpdateState: CourseDownloadState?
+    private var unverifiedUpdates = 0
     /// An update the learner said "Not now" to; not asked again until the app is next launched.
     private var declinedUpdate: CourseRef?
     /// An offered roll-forward version fetched ahead on Wi-Fi.
@@ -227,10 +233,18 @@ public final class PathHostModel: ObservableObject {
 
     /// Hands a newer pinned version to the app's downloads without blocking the path; `downloadsChanged` reloads onto
     /// it once it is on the device.
+    /// Agreed to by the learner (`unmeteredOnly` false), it also starts a kept cancelled download of that version.
     private func startBackgroundUpdate(_ course: CourseRef, unitKey: String?, unmeteredOnly: Bool) {
         guard let downloads = downloads else { return }
+        if updatingCourse != course {
+            unverifiedUpdates = 0
+            lastUpdateState = nil
+        }
         updatingCourse = course
-        downloads.enqueue(course, kind: .update, currentUnitKey: unitKey, unmeteredOnly: unmeteredOnly)
+        updatingUnitKey = unitKey
+        updatingUnmeteredOnly = unmeteredOnly
+        downloads.enqueue(
+            course, kind: .update, currentUnitKey: unitKey, unmeteredOnly: unmeteredOnly, resumingCancelled: !unmeteredOnly)
     }
 
     /// On Wi-Fi, an offered roll-forward's version downloads ahead in the background, so Update is quick; the
@@ -291,12 +305,30 @@ public final class PathHostModel: ObservableObject {
 
     /// The app's downloads moved on: show the first download's state, and move onto a version once it is on the device.
     func downloadsChanged() async {
-        if let course = updatingCourse, let state = downloads?.state(of: course) {
+        if let course = updatingCourse, let downloads = downloads, let state = downloads.state(of: course) {
+            // Try again on the tabs' banner: the on-disk check gets its retries afresh.
+            if lastUpdateState == .failed, state != .failed { unverifiedUpdates = 0 }
+            lastUpdateState = state
             if state == .complete {
-                updatingCourse = nil
-                if let services = services, services.isDownloaded(course), let bootstrap = shell?.bootstrap,
-                   bootstrap.course == course {
-                    await bootstrapChanged(bootstrap)
+                if let services = services, !services.isDownloaded(course) {
+                    // Finished, yet not usable on disk: retried like a first download, then Try again on the banner.
+                    // The older version stays in use meanwhile.
+                    unverifiedUpdates += 1
+                    if unverifiedUpdates < PathHostModel.maxUnverifiedDownloads {
+                        downloads.enqueue(
+                            course, kind: .update, currentUnitKey: updatingUnitKey, unmeteredOnly: updatingUnmeteredOnly)
+                    } else {
+                        downloads.markFailed(
+                            course, kind: .update, currentUnitKey: updatingUnitKey, unmeteredOnly: updatingUnmeteredOnly)
+                    }
+                    lastUpdateState = downloads.state(of: course)
+                } else {
+                    updatingCourse = nil
+                    unverifiedUpdates = 0
+                    lastUpdateState = nil
+                    if let bootstrap = shell?.bootstrap, bootstrap.course == course {
+                        await bootstrapChanged(bootstrap)
+                    }
                 }
             }
         }
@@ -389,14 +421,23 @@ public final class PathHostModel: ObservableObject {
         guard let services = services, let shell = shell, let code = shell.course?.code else { return nil }
         let downloads = self.downloads
         return banner.confirm { offer, onProgress in
+            var fetched: CourseRef?
             if let downloads = downloads {
                 let next = CourseRef(code: code, version: offer.version, manifestSha256: offer.manifestSha256)
                 // Where the learner lands in the new version, so the saved choice's window is downloaded around it.
                 let unitKey = (try? await services.rollForwardPreview(code, offer.version))?.to?.unitKey
                 try await downloads.download(next, kind: .update, currentUnitKey: unitKey)
+                fetched = next
             }
-            let next = try await services.applyUpdate(code, offer, onProgress)
-            await shell.apply(next)
+            let applied: BootstrapResponse
+            do {
+                applied = try await services.applyUpdate(code, offer, onProgress)
+            } catch {
+                // The pin didn't move: the finished download leaves the tabs' banner; the failure shows on this one.
+                if let downloads = downloads, let fetched = fetched { await downloads.finished(fetched) }
+                throw error
+            }
+            await shell.apply(applied)
         }
     }
 

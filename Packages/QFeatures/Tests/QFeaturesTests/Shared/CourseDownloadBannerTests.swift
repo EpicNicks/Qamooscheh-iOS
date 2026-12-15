@@ -61,6 +61,17 @@ final class CourseDownloadBannerTests: XCTestCase {
         XCTAssertNil(courseDownloadAnnouncement(from: .failed, to: nil), "the banner going away says nothing")
     }
 
+    func testTheShellsAnnouncerSaysEachChangeOnceAndNothingUnderALesson() {
+        var announcer = CourseDownloadAnnouncer()
+        XCTAssertNil(announcer.next(.downloading(done: 1, total: 9), covered: false), "where it starts is not a change")
+        XCTAssertNil(announcer.next(.downloading(done: 2, total: 9), covered: false), "a progress tick")
+        XCTAssertEqual(announcer.next(.waiting(offline: true), covered: false), "Waiting for a connection to download your course\u{2026}")
+        XCTAssertNil(announcer.next(.waiting(offline: true), covered: false), "the same state again")
+        XCTAssertNil(announcer.next(.failed, covered: true), "a lesson covers the tabs")
+        XCTAssertNil(announcer.next(.failed, covered: false), "not said late once the lesson goes")
+        XCTAssertEqual(announcer.next(.queued, covered: false), "Downloading your course\u{2026}")
+    }
+
     func testTheShowcaseCoversEveryState() {
         let shown = CourseDownloadBannerShowcase.states
         XCTAssertTrue(shown.contains(.queued))

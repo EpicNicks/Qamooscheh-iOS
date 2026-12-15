@@ -439,6 +439,45 @@ final class CourseDownloadCoordinatorTests: XCTestCase {
         await waitUntil { downloads.state(of: course) == .complete }
     }
 
+    @MainActor
+    func testAwaitingApprovalLeavesACancelledDownloadCancelled() async {
+        let gate = CoordinatorGate()
+        let runner = FakeRunner([blocks(gate)])
+        let downloads = coordinator(runner)
+        downloads.enqueue(course, kind: .update, currentUnitKey: nil)
+        await waitUntil { runner.calls == 1 }
+        downloads.cancel(course)
+
+        downloads.awaitApproval(course)
+        XCTAssertEqual(downloads.state(of: course), .cancelled)
+
+        // A kept cancelled job from an earlier launch, with nothing shown yet, shows as cancelled too.
+        let jobs = InMemoryCourseDownloadJobStore([
+            CourseDownloadJob(course: course, plan: CourseDownloadPlan(), kind: .update, cancelled: true)
+        ])
+        let relaunched = coordinator(FakeRunner(), jobs: jobs)
+        relaunched.awaitApproval(course)
+        XCTAssertEqual(relaunched.state(of: course), .cancelled)
+    }
+
+    @MainActor
+    func testAnUpdateAgreedToStartsAKeptCancelledJob() async {
+        let jobs = InMemoryCourseDownloadJobStore([
+            CourseDownloadJob(course: course, plan: CourseDownloadPlan(), kind: .update, unmeteredOnly: true, cancelled: true)
+        ])
+        let runner = FakeRunner()
+        let downloads = coordinator(runner, jobs: jobs, network: Box(.metered))
+        downloads.enqueue(course, kind: .update, currentUnitKey: nil)
+        await settle()
+        XCTAssertEqual(downloads.state(of: course), .cancelled, "not asked for: stays cancelled")
+        XCTAssertEqual(runner.calls, 0)
+
+        downloads.enqueue(course, kind: .update, currentUnitKey: nil, resumingCancelled: true)
+        await waitUntil { downloads.state(of: course) == .complete }
+        XCTAssertEqual(runner.calls, 1)
+        XCTAssertEqual(runner.jobs.first?.unmeteredOnly, false)
+    }
+
     // MARK: Awaiting a download, and a version that still won't open
 
     @MainActor

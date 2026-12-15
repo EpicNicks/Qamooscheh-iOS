@@ -156,11 +156,15 @@ public final class CourseDownloadCoordinator: ObservableObject {
 
     /// Makes sure `course` is (being) downloaded under the saved choice around `currentUnitKey`. A job already running
     /// or waiting for the same version and plan carries on; another version of the course is cancelled and replaced; a
-    /// cancelled one stays cancelled until the next launch or `resume`.
-    public func enqueue(_ course: CourseRef, kind: CourseDownloadKind, currentUnitKey: String?, unmeteredOnly: Bool = false) {
+    /// cancelled one stays cancelled until the next launch or `resume`, unless `resumingCancelled` (the learner asked
+    /// for it, as Download on the update prompt).
+    public func enqueue(
+        _ course: CourseRef, kind: CourseDownloadKind, currentUnitKey: String?, unmeteredOnly: Bool = false,
+        resumingCancelled: Bool = false
+    ) {
         let plan = CourseDownloadPlan(choice: choices.choice(courseCode: course.code), currentUnitKey: currentUnitKey)
         let job = CourseDownloadJob(course: course, plan: plan, kind: kind, unmeteredOnly: unmeteredOnly)
-        if let kept = self.job(courseCode: course.code), kept.course == course, kept.cancelled {
+        if !resumingCancelled, let kept = self.job(courseCode: course.code), kept.course == course, kept.cancelled {
             publish(job, .cancelled)
             return
         }
@@ -169,8 +173,13 @@ public final class CourseDownloadCoordinator: ObservableObject {
     }
 
     /// A newer version the learner hasn't agreed to: shown with Download until they do (`enqueue` it then).
+    /// A cancelled download of that version stays cancelled (its kept job resumes on the next launch).
     public func awaitApproval(_ course: CourseRef) {
         if let run = runs[course.code], run.job.course == course { return }
+        if let kept = self.job(courseCode: course.code), kept.course == course, kept.cancelled {
+            publish(kept, .cancelled)
+            return
+        }
         statuses[course.code] = CourseDownloadStatus(course: course, kind: .update, state: .awaitingApproval(course))
     }
 
@@ -244,11 +253,11 @@ public final class CourseDownloadCoordinator: ObservableObject {
     }
 
     /// A download that finished, yet the version still can't be opened on the device: it is shown as failed and kept,
-    /// so Try again (or the next launch) starts it over.
-    public func markFailed(_ course: CourseRef, kind: CourseDownloadKind, currentUnitKey: String?) {
+    /// so Try again (or the next launch) starts it over. An update nobody agreed to keeps to Wi-Fi (`unmeteredOnly`).
+    public func markFailed(_ course: CourseRef, kind: CourseDownloadKind, currentUnitKey: String?, unmeteredOnly: Bool = false) {
         if let run = runs.removeValue(forKey: course.code) { run.task?.cancel() }
         let plan = CourseDownloadPlan(choice: choices.choice(courseCode: course.code), currentUnitKey: currentUnitKey)
-        let job = CourseDownloadJob(course: course, plan: plan, kind: kind)
+        let job = CourseDownloadJob(course: course, plan: plan, kind: kind, unmeteredOnly: unmeteredOnly)
         jobs.save(job)
         publish(job, .failed)
     }

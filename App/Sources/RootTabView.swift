@@ -85,6 +85,8 @@ struct RootTabView: View {
         }
         .environment(\.startLesson, { lessonRoute = $0 })
         .safeAreaInset(edge: .top) { RejectionBannerView(model: rejections) }
+        // The download banner's changes are said once, here, and not over a lesson.
+        .courseDownloadAnnouncements(shell, covered: lessonRoute != nil)
         .task { await rejections.watch() }
         .task { await connectivity.watch() }
         .task { await shell.refresh() }

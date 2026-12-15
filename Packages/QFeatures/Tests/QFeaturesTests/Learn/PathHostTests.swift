@@ -47,7 +47,7 @@ private final class Calls: @unchecked Sendable {
 
 private func services(
     downloaded: Bool = true, downloadFails: Bool = false, calls: Calls = Calls(),
-    older: CourseRef? = nil, network: NetworkKind = .unknown
+    older: CourseRef? = nil, network: NetworkKind = .unknown, applyFails: Bool = false
 ) -> PathServices {
     PathServices(
         repository: StubRepo(),
@@ -64,7 +64,10 @@ private func services(
             return RollForwardPreviewResponse(
                 courseCode: code, fromVersion: 3, toVersion: version, manifestSha256: "m", clamped: false, unitClamped: false, lessonClamped: false)
         },
-        applyUpdate: { _, _, _ in bootstrap() },
+        applyUpdate: { _, _, _ in
+            if applyFails { throw URLError(.notConnectedToInternet) }
+            return bootstrap()
+        },
         newestDownloaded: { _, _ in older },
         network: { network })
 }
@@ -99,9 +102,11 @@ private final class CountingRunner: CourseDownloadRunning, @unchecked Sendable {
 
 @MainActor
 final class PathHostTests: XCTestCase {
-    private func makeHost(_ services: PathServices, downloads: CourseDownloadCoordinator? = nil) -> PathHostModel {
+    private func makeHost(
+        _ services: PathServices, downloads: CourseDownloadCoordinator? = nil, shell: SignedInShell = SignedInShell(app: nil)
+    ) -> PathHostModel {
         PathHostModel(
-            shell: SignedInShell(app: nil), services: services, downloads: downloads,
+            shell: shell, services: services, downloads: downloads,
             reminderPrefs: UserDefaultsStowReminderPrefs(defaults: UserDefaults(suiteName: "PathHostTests") ?? .standard))
     }
 
@@ -216,7 +221,7 @@ final class PathHostTests: XCTestCase {
         let host = makeHost(services(downloaded: false, older: older, network: .metered), downloads: downloads)
         await host.bootstrapChanged(bootstrap())
         host.acceptUpdateDownload()
-        await waitUntil { runner.jobs.count == 1 }
+        await waitUntil { runner.jobs.count >= 1 }
         XCTAssertEqual(runner.jobs.first?.kind, .update)
         XCTAssertEqual(runner.jobs.first?.unmeteredOnly, false, "agreed to on mobile data")
         XCTAssertEqual(runner.jobs.first?.plan.currentUnitKey, nil, "the shell has no bootstrap here")
@@ -231,7 +236,7 @@ final class PathHostTests: XCTestCase {
         let host = makeHost(services(downloaded: false, older: older, network: .unmetered), downloads: downloads)
         await host.bootstrapChanged(bootstrap())
         XCTAssertNil(host.updateConsent)
-        await waitUntil { runner.jobs.count == 1 }
+        await waitUntil { runner.jobs.count >= 1 }
         XCTAssertEqual(runner.jobs.first?.unmeteredOnly, true, "moved without the learner's agreement")
         XCTAssertEqual(runner.jobs.first?.plan.currentUnitKey, "u1")
         XCTAssertNil(host.download)
@@ -256,6 +261,66 @@ final class PathHostTests: XCTestCase {
         let host = makeHost(services(downloaded: false, older: older, network: .metered), downloads: downloads)
         await host.bootstrapChanged(bootstrap())
         XCTAssertNil(host.updateConsent)
+    }
+
+    func testAnUpdateThatNeverVerifiesOnDiskRetriesBoundedlyThenShowsTryAgain() async throws {
+        let runner = CountingRunner()
+        let downloads = coordinator(runner)
+        let older = CourseRef(code: "ja", version: 2, manifestSha256: "w")
+        // Every update download "succeeds" but the new version never opens on the device.
+        let host = makeHost(services(downloaded: false, older: older, network: .unmetered), downloads: downloads)
+        await host.bootstrapChanged(bootstrap())
+        await waitUntil { downloads.state(of: course) == .failed }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(runner.jobs.count, PathHostModel.maxUnverifiedDownloads)
+        XCTAssertEqual(downloads.state(of: course), .failed, "not left on 'Finishing your course update'")
+        XCTAssertEqual(downloads.state(of: course)?.action, .tryAgain)
+        XCTAssertEqual(downloads.job(courseCode: "ja")?.unmeteredOnly, true, "Try again keeps to Wi-Fi")
+        XCTAssertEqual(host.path.state.status, .ready, "the older version stays in use")
+        XCTAssertNil(host.download)
+
+        // Try again on the banner: the on-disk check gets its retries afresh.
+        downloads.tryNow(course)
+        await waitUntil { runner.jobs.count == 2 * PathHostModel.maxUnverifiedDownloads }
+        await waitUntil { downloads.state(of: course) == .failed }
+    }
+
+    func testAFailedRollForwardAfterItsDownloadClearsTheTabsBanner() async throws {
+        let runner = CountingRunner()
+        let downloads = coordinator(runner)
+        let shell = SignedInShell(app: nil)
+        let offered = bootstrap(update: CourseUpdateRef(version: 4, manifestSha256: "n", eligible: true))
+        shell.apply(offered)
+        let host = makeHost(services(applyFails: true), downloads: downloads, shell: shell)
+        await host.bootstrapChanged(offered)
+        await host.openRollForward()
+        let task = host.confirmRollForward()
+        XCTAssertNotNil(task)
+        await task?.value
+        let next = CourseRef(code: "ja", version: 4, manifestSha256: "n")
+        XCTAssertEqual(runner.jobs.map { $0.course }, [next])
+        XCTAssertNil(downloads.status(of: next), "no stuck 'Finishing your course update'")
+        XCTAssertNil(courseDownloadBannerStatus(downloads.statuses, course: shell.course))
+        if case .failed = host.banner.state {} else { XCTFail("the failure shows on the update banner: \(host.banner.state)") }
+    }
+
+    func testDownloadOnTheUpdatePromptStartsAKeptCancelledUpdate() async throws {
+        let runner = CountingRunner()
+        let jobs = InMemoryCourseDownloadJobStore([
+            CourseDownloadJob(course: course, plan: CourseDownloadPlan(), kind: .update, unmeteredOnly: true, cancelled: true)
+        ])
+        let downloads = CourseDownloadCoordinator(
+            runner: runner, jobs: jobs, choices: InMemoryDownloadChoiceStore(), network: { .metered })
+        let older = CourseRef(code: "ja", version: 2, manifestSha256: "w")
+        let host = makeHost(services(downloaded: false, older: older, network: .metered), downloads: downloads)
+        await host.bootstrapChanged(bootstrap())
+        XCTAssertEqual(downloads.state(of: course), .cancelled, "not overwritten by the offer")
+        XCTAssertEqual(host.updateConsent?.course, course)
+
+        host.acceptUpdateDownload()
+        await waitUntil { runner.jobs.count >= 1 }
+        XCTAssertEqual(runner.jobs.first?.unmeteredOnly, false)
+        XCTAssertNotEqual(downloads.state(of: course), .cancelled)
     }
 
     func testOpenRollForwardNeedsAnActiveCourse() async {
