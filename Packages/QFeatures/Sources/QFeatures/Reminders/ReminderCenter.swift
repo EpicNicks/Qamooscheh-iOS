@@ -15,6 +15,8 @@ public protocol ReminderCenter: Sendable {
     func schedule(_ reminders: [PlannedReminder], calendar: Calendar) async
     /// Removes every reminder this app scheduled, pending or already showing, whoever's it was.
     func removeAllReminders() async
+    /// Shows a notification now (a course download that ended); one with the same `id` is replaced. Tapping opens the app.
+    func postNow(id: String, body: String) async
 }
 
 /// Where a denied permission is re-enabled (the app's page in Settings).
@@ -88,6 +90,13 @@ public struct SystemReminderCenter: ReminderCenter, @unchecked Sendable {
         content.userInfo = [SystemReminderCenter.userIdKey: reminder.userId, SystemReminderCenter.kindKey: reminder.kind.rawValue]
         if reminder.kind != .stop { content.categoryIdentifier = ReminderActions.category }
         try? await center.add(UNNotificationRequest(identifier: reminder.id, content: content, trigger: trigger))
+    }
+
+    public func postNow(id: String, body: String) async {
+        let content = UNMutableNotificationContent()
+        content.body = body
+        content.sound = .default
+        try? await center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
     }
 
     public func removeAllReminders() async {
