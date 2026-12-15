@@ -80,9 +80,6 @@ public struct SkillGroupSheetView: View {
 
     private func row(_ skill: PathSkill, selected: Bool, palette p: AppPalette) -> some View {
         HStack(spacing: Spacing.standard.s2) {
-            if let icon = theme.icons[skill.category] {
-                Text(icon)
-            }
             Text(skill.title)
                 .font(.system(size: 16, weight: selected ? .bold : .regular))
                 .foregroundColor(Color(argb: p.text))

@@ -2,23 +2,25 @@ import CoreGraphics
 import QDomain
 
 /// The swap point for culture-specific path skins (web PathTheme, Android PathTheme.kt).
-/// The road and nodes read geometry and icons from here and hardcode none of it.
+/// The road and nodes read geometry and sizes from here and hardcode none of it.
 public struct PathTheme: Equatable, Sendable {
     public var id: String
     public var layout: RoadLayoutConfig
     /// Road metrics below `compactBreakpoint`. Nil means `layout` everywhere.
     public var compactLayout: RoadLayoutConfig?
-    /// What each category's node shows above its title; a missing entry shows none.
-    public var icons: [SkillCategory: String]
-    /// The square card's side; `nodeHalfWidth` is this halved, in logical units.
+    /// A lesson node's width; its height follows from the leaf (see `skillNodeHeight`). `nodeHalfWidth` is this
+    /// halved, in logical units.
     public var nodeSize: CGFloat
-    public var strokeWidth: CGFloat
+    /// The node's width below `compactBreakpoint`; nil means `nodeSize`.
+    public var compactNodeSize: CGFloat?
     /// The lane a side lesson (story, listening) hangs in off the road, in the road's logical units (web's
     /// spurRowHeight, storyOffset, storyHalfWidth). Below `compactBreakpoint` it is `compactSideLane`.
     public var sideLane: SideRoadConfig
     public var compactSideLane: SideRoadConfig
-    /// The round side node's diameter; `sideHalfWidth` is this halved, in logical units.
+    /// A side lesson node's width, with `sideHalfWidth` half of it.
     public var sideNodeSize: CGFloat
+    /// The side node's width below `compactBreakpoint`; nil means `sideNodeSize`.
+    public var compactSideNodeSize: CGFloat?
 
     /// Phones and portrait tablets: compact road, collapsed forks.
     public static let compactBreakpoint: CGFloat = 768
@@ -27,22 +29,22 @@ public struct PathTheme: Equatable, Sendable {
         id: String,
         layout: RoadLayoutConfig,
         compactLayout: RoadLayoutConfig?,
-        icons: [SkillCategory: String],
         nodeSize: CGFloat,
-        strokeWidth: CGFloat,
-        sideLane: SideRoadConfig = SideRoadConfig(spurRowHeight: 130, sideOffset: 110, sideHalfWidth: 36),
-        compactSideLane: SideRoadConfig = SideRoadConfig(spurRowHeight: 108, sideOffset: 110, sideHalfWidth: 36),
-        sideNodeSize: CGFloat = 72
+        compactNodeSize: CGFloat? = nil,
+        sideLane: SideRoadConfig = SideRoadConfig(spurRowHeight: 130, sideOffset: 110, sideHalfWidth: 50),
+        compactSideLane: SideRoadConfig = SideRoadConfig(spurRowHeight: 108, sideOffset: 110, sideHalfWidth: 42),
+        sideNodeSize: CGFloat = 100,
+        compactSideNodeSize: CGFloat? = 84
     ) {
         self.id = id
         self.layout = layout
         self.compactLayout = compactLayout
-        self.icons = icons
         self.nodeSize = nodeSize
-        self.strokeWidth = strokeWidth
+        self.compactNodeSize = compactNodeSize
         self.sideLane = sideLane
         self.compactSideLane = compactSideLane
         self.sideNodeSize = sideNodeSize
+        self.compactSideNodeSize = compactSideNodeSize
     }
 
     public func sideLaneFor(compact: Bool) -> SideRoadConfig {
@@ -54,18 +56,29 @@ public struct PathTheme: Equatable, Sendable {
         return layout
     }
 
-    /// Web defaultPathTheme: a 100pt card in a 320-unit logical width. No icon for an ordinary lesson.
+    public func nodeSizeFor(compact: Bool) -> CGFloat {
+        if compact, let compactNodeSize = compactNodeSize { return compactNodeSize }
+        return nodeSize
+    }
+
+    public func sideNodeSizeFor(compact: Bool) -> CGFloat {
+        if compact, let compactSideNodeSize = compactSideNodeSize { return compactSideNodeSize }
+        return sideNodeSize
+    }
+
+    /// Web defaultPathTheme: a 100pt node in a 320-unit logical width, a branch spread small enough that the edge clamp
+    /// never fires. The compact layout shortens rows so more of the road fits on a phone and shrinks the node to 84pt
+    /// (nodeHalfWidth 42) to leave room for a story's spur.
     public static let standard = PathTheme(
         id: "default",
-        layout: RoadLayoutConfig(rowHeight: 190, branchSpread: 110, logicalWidth: 320, nodeHalfWidth: 50),
-        compactLayout: RoadLayoutConfig(rowHeight: 150, branchSpread: 108, logicalWidth: 320, nodeHalfWidth: 50),
-        icons: [
-            .story: "\u{1F4D6}",
-            .conversation: "\u{1F4AC}",
-            .song: "\u{1F3B5}",
-            .listening: "\u{1F3A7}",
-        ],
+        layout: RoadLayoutConfig(rowHeight: 205, branchSpread: 110, logicalWidth: 320, nodeHalfWidth: 50),
+        compactLayout: RoadLayoutConfig(rowHeight: 180, branchSpread: 108, logicalWidth: 320, nodeHalfWidth: 42),
         nodeSize: 100,
-        strokeWidth: 6
+        compactNodeSize: 84
     )
+}
+
+/// A node's height for its width: the open leaf fills it, with the title across the middle.
+public func skillNodeHeight(_ width: CGFloat) -> CGFloat {
+    width * 1.2
 }

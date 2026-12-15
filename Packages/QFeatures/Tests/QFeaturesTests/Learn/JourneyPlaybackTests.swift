@@ -79,7 +79,7 @@ final class JourneyPlaybackTests: XCTestCase {
         XCTAssertEqual(snapshot(model), Snapshot(vine: .grown, branch: .grown, leaf: .open, story: .open))
         await playJourneyTransition(transition, animator: animator, reduceMotion: true)
         XCTAssertEqual(log.count, 0)
-        XCTAssertEqual(model.reveal, .none)
+        XCTAssertTrue(model.edgePhase.isEmpty && model.branchPhase.isEmpty && model.unlockPhase.isEmpty)
     }
 
     func testEachTransitionIsHeldOnce() {
@@ -93,40 +93,5 @@ final class JourneyPlaybackTests: XCTestCase {
         model.holdOnce(nil, reduceMotion: false)
         model.holdOnce(transition, reduceMotion: false)
         XCTAssertEqual(snapshot(model), Snapshot(vine: .idle, branch: .idle, leaf: .closed, story: .closed))
-    }
-
-    func testLegacyRevealHidesWaitingEdgesAndDrawsPlayingOnes() {
-        let model = JourneyRevealModel()
-        XCTAssertEqual(model.reveal, .none)
-        model.hold(transition)
-        XCTAssertEqual(model.reveal.edgeProgress[ab1], 0)
-        XCTAssertEqual(model.reveal.edgeProgress[ab2], 0)
-        XCTAssertTrue(model.reveal.pulse.isEmpty)
-        model.setVines([ab1, ab2], storyKeys: ["s1"], .playing)
-        XCTAssertEqual(model.reveal.edgeProgress[ab1], 1)
-        model.setLeaves(["b1"], .playing)
-        XCTAssertEqual(model.reveal.pulse["b1"], 1)
-        model.release()
-        XCTAssertEqual(model.reveal, .none)
-    }
-
-    func testRoadDrawsOnlyThePlayingEdgePartway() {
-        let road = PathRoadFixtures.road(compact: false)
-        let reveal = JourneyReveal(edgeProgress: [ab1: 0.5])
-        let edges = road.edges
-        let toB1 = edges.first { $0.fromPositionIndex == 0 && $0.toPositionIndex == 1 && $0.toSkillIndex == 0 }!
-        let toB2 = edges.first { $0.fromPositionIndex == 0 && $0.toPositionIndex == 1 && $0.toSkillIndex == 1 }!
-        let later = edges.first { $0.fromPositionIndex == 2 }!
-        XCTAssertEqual(road.journeyProgress(toB1, reveal: reveal), 0.5)
-        XCTAssertEqual(road.journeyProgress(toB2, reveal: reveal), 1)
-        XCTAssertEqual(road.journeyProgress(later, reveal: reveal), 1)
-        XCTAssertEqual(road.journeyProgress(toB1, reveal: .none), 1)
-    }
-
-    func testCollapsedForkEdgeFollowsItsBranches() {
-        let road = PathRoadFixtures.road(compact: true)
-        let reveal = JourneyReveal(edgeProgress: [ab1: 0.25, ab2: 0.75])
-        let edge = road.edges.first { $0.fromPositionIndex == 0 && $0.toPositionIndex == 1 }!
-        XCTAssertEqual(road.journeyProgress(edge, reveal: reveal), 0.25)
     }
 }

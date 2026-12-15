@@ -198,6 +198,8 @@ public struct UnitRoad: Equatable, Sendable {
     public var config: RoadLayoutConfig
     public var collapseForks: Bool
     public var rows: [RoadRow]
+    /// The rows laid out, side lessons and junctions included: what the vines are placed from.
+    public private(set) var rowsLayout: RowsLayout
     public private(set) var sideNodes: [SideNodeGeometry] = []
     public private(set) var junctions: [JunctionGeometry] = []
     public private(set) var sideEdges: [SideEdgeGeometry] = []
@@ -212,10 +214,6 @@ public struct UnitRoad: Equatable, Sendable {
         self.collapseForks = collapseForks
         let rows = rows ?? positions.indices.map { RoadRow.position($0) }
         self.rows = rows
-        if !rows.contains(where: { $0.isSide }) {
-            self.layout = computeRoadLayout(positions.map { collapseForks ? 1 : $0.skills.count }, config: config)
-            return
-        }
         let inputs: [RoadRowInput] = rows.map { row in
             switch row {
             case .position(let index): return .position(count: collapseForks ? 1 : positions[index].skills.count)
@@ -223,6 +221,11 @@ public struct UnitRoad: Equatable, Sendable {
             }
         }
         let laid = computeRowsLayout(inputs, config: config, side: sideLane)
+        self.rowsLayout = laid
+        if !rows.contains(where: { $0.isSide }) {
+            self.layout = computeRoadLayout(positions.map { collapseForks ? 1 : $0.skills.count }, config: config)
+            return
+        }
         // The position-to-position stretches keep the bare road's edge handling (forks, finished branches).
         var roadEdges: [RoadEdge] = []
         for e in laid.edges where !e.isBranch {
@@ -281,6 +284,12 @@ public struct UnitRoad: Equatable, Sendable {
             positions: unit.standardPositions, config: config, collapseForks: collapseForks,
             rows: buildRoadRows(unit), sideLane: sideLane, lockedSideKeys: locked)
     }
+
+    /// The vines from each reached lesson's leaf towards the next position (QDomain `roadVines`).
+    public var vines: [RoadVine] { QDomain.roadVines(positions, layout: rowsLayout) }
+
+    /// The vines out to the side lessons, and the road past either end of the lessons (QDomain `storyVines`).
+    public var branches: [StoryVine] { QDomain.storyVines(rows, positions: positions, layout: rowsLayout) }
 
     /// Whether any side lesson hangs off this road.
     public var hasSides: Bool { !sideNodes.isEmpty }

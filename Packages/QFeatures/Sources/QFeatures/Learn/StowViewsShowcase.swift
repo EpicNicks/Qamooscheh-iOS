@@ -47,8 +47,8 @@ public struct StowViewsShowcase: View {
                     .clipShape(RoundedRectangle(cornerRadius: Radii.standard.lg))
                     .overlay(RoundedRectangle(cornerRadius: Radii.standard.lg).strokeBorder(Color(argb: p.border), lineWidth: 2))
                 HStack(spacing: 24) {
-                    SkillNodeView(title: "Greetings", status: .unlocked, icon: nil, completed: true)
-                    SkillNodeView(title: "Food", status: .unlocked, icon: nil, completed: true, stowed: true)
+                    SkillNodeView(title: "Greetings", status: .unlocked, completed: true)
+                    SkillNodeView(title: "Food", status: .unlocked, completed: true, stowed: true)
                 }
                 LessonStartPopoverView(primaryLabel: "Start lesson", description: "Numbers", onDeepDive: {}, onSkip: {}, onStow: {})
                     .clipShape(RoundedRectangle(cornerRadius: Radii.standard.md))

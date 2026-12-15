@@ -33,7 +33,7 @@ public enum PathRoadFixtures {
     }
 }
 
-/// Every node state, then the road (compact and full). Used by the app's snapshot tests.
+/// Every node state over its leaf, then the road. Used by the app's snapshot tests, with StaticParsleyArt.
 public struct PathRoadShowcase: View {
     private let rtl: Bool
 
@@ -48,17 +48,17 @@ public struct PathRoadShowcase: View {
         ScrollView {
             VStack(spacing: 24) {
                 HStack(spacing: 16) {
-                    SkillNodeView(title: "Locked", status: .locked, icon: nil)
-                    SkillNodeView(title: "Current", status: .current, icon: nil)
-                    SkillNodeView(title: "Done", status: .unlocked, icon: nil)
+                    leafed(reached: false) { SkillNodeView(title: "Locked", status: .locked) }
+                    leafed(reached: true) { SkillNodeView(title: "Current", status: .current) }
+                    leafed(reached: true) { SkillNodeView(title: "Done", status: .unlocked) }
                 }
                 HStack(spacing: 16) {
-                    SkillNodeView(title: "Branch done", status: .unlocked, icon: nil, completed: true)
-                    SkillNodeView(title: "Story", status: .current, icon: "\u{1F4D6}")
+                    leafed(reached: true) { SkillNodeView(title: "Branch done", status: .unlocked, completed: true) }
+                    leafed(reached: true, stowed: true) { SkillNodeView(title: "Stowed", status: .unlocked, completed: true, stowed: true) }
                 }
                 HStack(spacing: 24) {
-                    SkillGroupNodeView(position: PathRoadFixtures.positions()[3])
-                    SkillGroupNodeView(position: PathRoadFixtures.positions()[1])
+                    leafed(reached: false) { SkillGroupNodeView(position: PathRoadFixtures.positions()[3]) }
+                    leafed(reached: true) { SkillGroupNodeView(position: PathRoadFixtures.positions()[1]) }
                 }
                 PlacementTestNodeView()
                 SkillRoadView(road: PathRoadFixtures.road(compact: true))
@@ -67,5 +67,17 @@ public struct PathRoadShowcase: View {
         }
         .background(Color(argb: p.bg))
         .environment(\.layoutDirection, rtl ? .rightToLeft : .leftToRight)
+        .environment(\.parsleyArt, StaticParsleyArt())
+    }
+
+    /// A lone node of the theme's size over its leaf, as the road draws it.
+    private func leafed<Node: View>(reached: Bool, stowed: Bool = false, @ViewBuilder node: () -> Node) -> some View {
+        let width = PathTheme.standard.nodeSize
+        let height = skillNodeHeight(width)
+        return ZStack(alignment: .topLeading) {
+            SkillLeafView(pose: reached ? .open : .closed, height: height, centreX: width / 2, centreY: height / 2, stowed: stowed)
+            node()
+        }
+        .frame(width: width, height: height, alignment: .topLeading)
     }
 }
