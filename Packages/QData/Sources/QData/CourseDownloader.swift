@@ -47,29 +47,47 @@ public struct SelectionFiles: Equatable, Sendable {
 /// The manifest is verified against the bootstrap hash; every other file is reached through its relative paths. The
 /// course manifest carries no per-file hashes, so only the content-addressed audio files (named `<sha256>.<ext>`) are
 /// hash-checked, as on Android. Resumable: files already in the store are skipped (audio is re-verified).
-/// The base is marked complete (`.complete`) only after every base file is in; a selection is recorded (`.selection`)
-/// only after every one of its files is in, and a later download of the same selection fetches nothing.
+/// The base is marked complete (`.complete`) only after every base file is in; a selection is recorded (`.selection`,
+/// and `.usable`) only after every one of its files is in, and a later download of the same selection fetches nothing.
+///
+/// After the base, the selection comes unit by unit: the learner's unit, the units after it, then the ones before it;
+/// each unit's lessons and recordings, then a checkpoint naming them. A unit whose checkpoint covers what is asked and
+/// whose files are all still there is skipped without reading them again. Theme lessons and the whole-course phrase
+/// recordings come last. Every file is tried again when its failure may pass (`RetryingContentFetcher`); one that still
+/// fails doesn't stop the others until `maxFailuresInARow` say nothing is getting through, and then the download throws.
 public struct CourseDownloader: Sendable {
+    /// Files failing one after another before the download stops trying the rest (Android MAX_FAILURES_IN_A_ROW).
+    public static let maxFailuresInARow = 6
+
     private let cdn: CdnClient
     private let store: ContentFileStore
     private let fetcher: ContentFetcher
     private let parallelism: Int
 
-    public init(cdn: CdnClient, store: ContentFileStore, session: URLSession = .shared, parallelism: Int = 6) {
-        self.init(cdn: cdn, store: store, fetcher: URLSessionContentFetcher(session: session), parallelism: parallelism)
+    public init(
+        cdn: CdnClient, store: ContentFileStore, session: URLSession = .shared, parallelism: Int = 6, retryDelay: TimeInterval = 1
+    ) {
+        self.init(
+            cdn: cdn, store: store, fetcher: URLSessionContentFetcher(session: session),
+            parallelism: parallelism, retryDelay: retryDelay)
     }
 
-    /// Reads every file through `fetcher` (a background session, say).
-    public init(cdn: CdnClient, store: ContentFileStore, fetcher: ContentFetcher, parallelism: Int = 6) {
+    /// Reads every file through `fetcher` (a background session, say), trying each again as `RetryingContentFetcher` does.
+    public init(cdn: CdnClient, store: ContentFileStore, fetcher: ContentFetcher, parallelism: Int = 6, retryDelay: TimeInterval = 1) {
         self.cdn = cdn
         self.store = store
-        self.fetcher = fetcher
+        self.fetcher = RetryingContentFetcher(fetcher, retryDelay: retryDelay)
         self.parallelism = max(1, parallelism)
     }
 
     /// True when the version's base is on disk (the version can be opened offline).
     public func isComplete(courseCode: String, version: Int, manifestSha256: String) -> Bool {
         ContentStoreKeys.isComplete(store, courseCode: courseCode, version: version, manifestSha256: manifestSha256)
+    }
+
+    /// True when the version may be the one in use (`ContentStoreKeys.isUsable`): an update only once it is whole.
+    public func isUsable(courseCode: String, version: Int, manifestSha256: String) -> Bool {
+        ContentStoreKeys.isUsable(store, courseCode: courseCode, version: version, manifestSha256: manifestSha256)
     }
 
     /// The last selection fully downloaded for this version, or nil.
@@ -83,33 +101,130 @@ public struct CourseDownloader: Sendable {
         try await loadManifest(courseCode: courseCode, version: version, manifestSha256: manifestSha256).manifest
     }
 
-    /// Downloads the base and then `selection`.
+    /// Downloads the base and then `selection`, unit by unit from `currentUnitId` (a manifest unit id; nil or unknown
+    /// starts at the first unit).
     public func download(
         courseCode: String, version: Int, manifestSha256: String,
         selection: DownloadSelection = .base,
+        currentUnitId: String? = nil,
         onProgress: @escaping @Sendable (DownloadProgress) -> Void = { _ in }
     ) async throws {
         let complete = isComplete(courseCode: courseCode, version: version, manifestSha256: manifestSha256)
-        if complete, appliedSelection(courseCode: courseCode, version: version) == selection { return }
+        if complete, appliedSelection(courseCode: courseCode, version: version) == selection {
+            // A version recorded whole before `.usable` existed.
+            if selection != .base, !ContentStoreKeys.hasUsableMarker(
+                store, courseCode: courseCode, version: version, manifestSha256: manifestSha256) {
+                try ContentStoreKeys.markUsable(store, courseCode: courseCode, version: version, manifestSha256: manifestSha256)
+            }
+            return
+        }
         let loaded = try await loadManifest(courseCode: courseCode, version: version, manifestSha256: manifestSha256)
         let context = Context(downloader: self, courseCode: courseCode, version: version, manifest: loaded.manifest)
         let tracker = Tracker(onProgress)
+        let failures = Failures()
 
         if !complete {
-            try await fetchAll(try context.baseTargets(), tracker)
+            _ = try await fetchAll(try context.baseTargets(), tracker, failures)
             try Task.checkCancellation()
+            try failures.throwIfAny()
             // The reader needs the manifest offline; store it before the marker.
             try store.write(loaded.data, to: try context.locate("manifest.json").key)
             try ContentStoreKeys.markComplete(store, courseCode: courseCode, version: version, manifestSha256: manifestSha256)
         }
 
-        let text = try await context.textTargets(selection)
-        try await fetchAll(text, tracker)
-        let audio = try await context.audioTargets(selection)
-        try await fetchAll(audio, tracker)
+        let audioPlan = try await context.audioPlan(selection)
+        for unit in context.unitOrder(selection, currentUnitId: currentUnitId) {
+            if failures.givenUp { break }
+            try Task.checkCancellation()
+            do {
+                try await downloadUnit(unit, selection: selection, audioPlan: audioPlan, context: context, tracker, failures)
+            } catch {
+                if error is CancellationError || Task.isCancelled { throw error }
+                failures.failed(error)
+            }
+        }
+        if !failures.givenUp {
+            do {
+                try await downloadCourseWide(selection: selection, audioPlan: audioPlan, context: context, tracker, failures)
+            } catch {
+                if error is CancellationError || Task.isCancelled { throw error }
+                failures.failed(error)
+            }
+        }
         try Task.checkCancellation()
-        let marker = try JSONEncoder().encode(selection)
-        try store.write(marker, to: ContentStoreKeys.selectionMarker(courseCode: courseCode, version: version))
+        try failures.throwIfAny()
+        // A real plan always names at least the current unit; `.base` alone is a caller that doesn't know the plan yet.
+        let wholePlan = selection != .base || loaded.manifest.units.isEmpty
+        if wholePlan {
+            try ContentStoreKeys.markUsable(store, courseCode: courseCode, version: version, manifestSha256: manifestSha256)
+        }
+        // `.selection` counts as usable (versions recorded before `.usable`), so an update's base alone records none.
+        if wholePlan || isUsable(courseCode: courseCode, version: version, manifestSha256: manifestSha256) {
+            let marker = try JSONEncoder().encode(selection)
+            try store.write(marker, to: ContentStoreKeys.selectionMarker(courseCode: courseCode, version: version))
+        }
+    }
+
+    /// One unit's part of the selection, then its checkpoint. Skipped when its checkpoint covers what is asked and every
+    /// file it names is still there.
+    private func downloadUnit(
+        _ unit: ManifestRef, selection: DownloadSelection, audioPlan: AudioPlan?, context: Context,
+        _ tracker: Tracker, _ failures: Failures
+    ) async throws {
+        let wantText = selection.text.contains(unit.id)
+        let wantAudio = audioPlan != nil && selection.audio.contains(unit.id)
+        guard wantText || wantAudio else { return }
+        let voices = wantAudio ? selection.voices : []
+        let wholeAudio: Bool? = wantAudio ? audioPlan?.whole : nil
+        let checkpointKey = ContentStoreKeys.unitCheckpoint(courseCode: context.courseCode, version: context.version, unitId: unit.id)
+        if let data = try? store.read(checkpointKey), let checkpoint = try? JSONDecoder().decode(UnitCheckpoint.self, from: data),
+           checkpoint.covers(text: wantText, voices: voices, wholeAudio: wholeAudio), checkpoint.keys.allSatisfy({ store.exists($0) }) {
+            tracker.skipped(checkpoint.keys.count)
+            return
+        }
+        let skills = try await context.skillPaths(unit)
+        var keys: [String] = []
+        var whole = true
+        if wantText {
+            let targets = try uniquePaths(skills).map { try context.locate($0) }
+            whole = try await fetchAll(targets, tracker, failures) && whole
+            keys += targets.map { $0.key }
+        }
+        if wantAudio, let audioPlan {
+            var paths: [String] = []
+            for path in uniquePaths(skills) {
+                let skill = try await context.load(path, as: AudioSkill.self)
+                paths += audioPlan.whole
+                    ? skill.exerciseRecordings(audioPlan.filter)
+                    : skill.recordings(audioPlan.filter, lexemes: audioPlan.lexemes)
+            }
+            let targets = try uniquePaths(paths).map { try context.locate($0) }
+            whole = try await fetchAll(targets, tracker, failures) && whole
+            keys += targets.map { $0.key }
+        }
+        try Task.checkCancellation()
+        guard whole else { return }
+        let checkpoint = UnitCheckpoint(text: wantText, voices: voices, wholeAudio: wholeAudio, keys: uniquePaths(keys))
+        try store.write(try JSONEncoder().encode(checkpoint), to: checkpointKey)
+    }
+
+    /// What belongs to no unit, last: the theme lessons, their recordings and the whole-course phrase recordings.
+    private func downloadCourseWide(
+        selection: DownloadSelection, audioPlan: AudioPlan?, context: Context, _ tracker: Tracker, _ failures: Failures
+    ) async throws {
+        var lessons: [String] = []
+        if selection.text == .whole || audioPlan?.whole == true { lessons = try await context.themeLessonPaths() }
+        if selection.text == .whole {
+            _ = try await fetchAll(try lessons.map { try context.locate($0) }, tracker, failures)
+        }
+        guard let audioPlan, audioPlan.whole else { return }
+        var paths: [String] = []
+        for path in lessons {
+            let lesson = try await context.load(path, as: AudioSkill.self)
+            paths += lesson.exerciseRecordings(audioPlan.filter)
+        }
+        paths += audioPlan.phrases
+        _ = try await fetchAll(try uniquePaths(paths).map { try context.locate($0) }, tracker, failures)
     }
 
     /// The store keys `selection` stands for in this version. Skill files not on disk are read from the CDN (not kept).
@@ -129,9 +244,18 @@ public struct CourseDownloader: Sendable {
         courseCode: String, version: Int, manifestSha256: String, from old: DownloadSelection, to new: DownloadSelection
     ) async throws -> Set<String> {
         if old == new { return [] }
+        let manifest = try await loadManifest(courseCode: courseCode, version: version, manifestSha256: manifestSha256).manifest
         let before = try await files(courseCode: courseCode, version: version, manifestSha256: manifestSha256, selection: old)
         let after = try await files(courseCode: courseCode, version: version, manifestSha256: manifestSha256, selection: new)
         let gone = before.all.subtracting(after.all)
+        // Checkpoints first: one that names a removed file must never outlive it (Android #188).
+        for unit in manifest.units {
+            let key = ContentStoreKeys.unitCheckpoint(courseCode: courseCode, version: version, unitId: unit.id)
+            guard let data = try? store.read(key) else { continue }
+            let checkpoint = try? JSONDecoder().decode(UnitCheckpoint.self, from: data)
+            if let checkpoint, Set(checkpoint.keys).isDisjoint(with: gone) { continue }
+            try store.remove(key)
+        }
         for key in gone { try store.remove(key) }
         return gone
     }
@@ -271,6 +395,29 @@ public struct CourseDownloader: Sendable {
             return try uniquePaths(paths).map { try locate($0) }
         }
 
+        /// The units the selection names, from the learner's unit to the last, then the ones before it.
+        func unitOrder(_ selection: DownloadSelection, currentUnitId: String?) -> [ManifestRef] {
+            let units = manifest.units
+            let start = currentUnitId.flatMap { id in units.firstIndex { $0.id == id } } ?? 0
+            let ordered = Array(units[start...]) + Array(units[..<start])
+            return ordered.filter { selection.text.contains($0.id) || (selection.wantsAudio && selection.audio.contains($0.id)) }
+        }
+
+        /// What the selection's recordings are picked by; nil when it wants none.
+        func audioPlan(_ selection: DownloadSelection) async throws -> AudioPlan? {
+            guard selection.wantsAudio else { return nil }
+            var audioIndex: AudioIndexArtifact?
+            if let path = manifest.audioIndexPath { audioIndex = try await load(path, as: AudioIndexArtifact.self) }
+            // Versions without voices have one take per phrase, under any key.
+            let filter = VoiceFilter(voices: selection.voices, courseHasVoices: !(audioIndex?.voices.isEmpty ?? true))
+            if selection.audio == .whole {
+                let phrases = (audioIndex?.phrases ?? []).filter { filter.accepts($0.voice) }.map { $0.path }
+                return AudioPlan(filter: filter, whole: true, lexemes: [:], phrases: phrases)
+            }
+            let lexemes = try await load(manifest.lexemeIndexPath, as: [String: LexemeAudio].self)
+            return AudioPlan(filter: filter, whole: false, lexemes: lexemes, phrases: [])
+        }
+
         func recordingCounts(units: [String], voices: [String], courseHasVoices: Bool) async throws -> [UnitRecordingCount] {
             let lexemes = try await load(manifest.lexemeIndexPath, as: [String: LexemeAudio].self)
             var result: [UnitRecordingCount] = []
@@ -351,24 +498,43 @@ public struct CourseDownloader: Sendable {
         return decoded
     }
 
-    private func fetchAll(_ targets: [Target], _ tracker: Tracker) async throws {
+    /// Fetches `targets`, `parallelism` at a time. A file that fails is recorded in `failures` and the rest go on, until
+    /// `failures` gives up. Returns whether every target is in.
+    private func fetchAll(_ targets: [Target], _ tracker: Tracker, _ failures: Failures) async throws -> Bool {
         var seen = Set<String>()
         let unique = targets.filter { seen.insert($0.key).inserted }
         try Task.checkCancellation()
         tracker.discover(unique.count)
+        let missed = Counter()
         try await withThrowingTaskGroup(of: Void.self) { group in
             var iterator = unique.makeIterator()
             var running = 0
             while running < parallelism, let target = iterator.next() {
-                group.addTask { try await self.fetchOne(target, tracker) }
+                group.addTask { try await self.fetchKeepingOn(target, tracker, failures, missed) }
                 running += 1
             }
             while try await group.next() != nil {
                 try Task.checkCancellation()
                 if let target = iterator.next() {
-                    group.addTask { try await self.fetchOne(target, tracker) }
+                    group.addTask { try await self.fetchKeepingOn(target, tracker, failures, missed) }
                 }
             }
+        }
+        return missed.value == 0
+    }
+
+    private func fetchKeepingOn(_ target: Target, _ tracker: Tracker, _ failures: Failures, _ missed: Counter) async throws {
+        if failures.givenUp {
+            missed.add()
+            return
+        }
+        do {
+            try await fetchOne(target, tracker)
+            failures.succeeded()
+        } catch {
+            if error is CancellationError || Task.isCancelled { throw error }
+            missed.add()
+            failures.failed(error)
         }
     }
 
@@ -422,7 +588,101 @@ public struct CourseDownloader: Sendable {
             done += 1
             onProgress(DownloadProgress(done: done, discovered: discovered))
         }
+
+        /// `count` files found already in (a checkpointed unit): known and done at once.
+        func skipped(_ count: Int) {
+            guard count > 0 else { return }
+            lock.lock()
+            defer { lock.unlock() }
+            discovered += count
+            done += count
+            onProgress(DownloadProgress(done: done, discovered: discovered))
+        }
     }
+
+    /// The download's failures: the files that failed, and how many failed one after another.
+    private final class Failures: @unchecked Sendable {
+        private let lock = NSLock()
+        private var errors: [Error] = []
+        private var inARow = 0
+
+        /// So many files failed in a row that nothing is getting through: the rest aren't tried.
+        var givenUp: Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return inARow >= CourseDownloader.maxFailuresInARow
+        }
+
+        func failed(_ error: Error) {
+            lock.lock()
+            defer { lock.unlock() }
+            errors.append(error)
+            inARow += 1
+        }
+
+        func succeeded() {
+            lock.lock()
+            defer { lock.unlock() }
+            inARow = 0
+        }
+
+        /// Throws a failure worth trying again if there is one, else the first.
+        func throwIfAny() throws {
+            lock.lock()
+            let all = errors
+            lock.unlock()
+            if let error = all.first(where: { RetryingContentFetcher.isTransient($0) }) ?? all.first { throw error }
+        }
+    }
+
+    private final class Counter: @unchecked Sendable {
+        private let lock = NSLock()
+        private var count = 0
+
+        func add() {
+            lock.lock()
+            count += 1
+            lock.unlock()
+        }
+
+        var value: Int {
+            lock.lock()
+            defer { lock.unlock() }
+            return count
+        }
+    }
+}
+
+/// A unit's checkpoint: what of the unit was asked (its lessons, and recordings in `voices`) and every file that took.
+struct UnitCheckpoint: Codable, Equatable, Sendable {
+    var text: Bool
+    /// The selection's voices when the unit's recordings were asked; empty when they weren't.
+    var voices: [String]
+    /// Which plan picked the recordings, when they were asked: true for a whole-course plan (each lesson's exercise
+    /// recordings), false for a window plan (those plus the word recordings of the lexemes the unit introduces). Nil
+    /// when no recordings were asked (or in a checkpoint written before this was recorded).
+    var wholeAudio: Bool?
+    var keys: [String]
+
+    /// Whether this checkpoint holds what is asked now: the lessons when they are, and recordings in the same voices
+    /// picked by the same kind of plan, so a whole-course unit never stands in for a window unit or the other way round.
+    func covers(text wanted: Bool, voices wantedVoices: [String], wholeAudio wantedWhole: Bool?) -> Bool {
+        if wanted && !text { return false }
+        if !wantedVoices.isEmpty {
+            if Set(voices) != Set(wantedVoices) { return false }
+            guard let wholeAudio, let wantedWhole, wholeAudio == wantedWhole else { return false }
+        }
+        return true
+    }
+}
+
+/// How a selection's recordings are picked.
+private struct AudioPlan: Sendable {
+    let filter: VoiceFilter
+    /// Whole course: each unit's exercise recordings, then the theme lessons' and every phrase's.
+    let whole: Bool
+    let lexemes: [String: LexemeAudio]
+    let phrases: [String]
 }
 
 // MARK: - Recordings a skill plays

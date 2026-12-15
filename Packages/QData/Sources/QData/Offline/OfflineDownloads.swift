@@ -154,27 +154,36 @@ public actor OfflineDownloads {
 
     private func apply(course: CourseRef, currentUnitKey: String?) async throws {
         guard isOnDevice(course) else { return }
+        try await fetch(course: course, currentUnitKey: currentUnitKey, onProgress: { _ in })
+    }
+
+    /// The version's base and the saved choice's part around the learner's unit, unit by unit from theirs. A version in
+    /// use first loses what left the window; an update still coming in is never pruned.
+    private func fetch(
+        course: CourseRef, currentUnitKey: String?, onProgress: @escaping @Sendable (DownloadProgress) -> Void
+    ) async throws {
         let manifest = try await downloader.manifest(courseCode: course.code, version: course.version, manifestSha256: course.manifestSha256)
         let selection = DownloadWindow.selection(
             choice: choices.choice(courseCode: course.code), unitIds: manifest.units.map { $0.id }, currentUnitKey: currentUnitKey)
-        if let old = downloader.appliedSelection(courseCode: course.code, version: course.version), old != selection {
+        if downloader.isUsable(courseCode: course.code, version: course.version, manifestSha256: course.manifestSha256),
+           let old = downloader.appliedSelection(courseCode: course.code, version: course.version), old != selection {
             // Units that left the window: their lessons and the recordings nothing in the window still plays.
             _ = try? await downloader.prune(
                 courseCode: course.code, version: course.version, manifestSha256: course.manifestSha256, from: old, to: selection)
         }
         try await downloader.download(
-            courseCode: course.code, version: course.version, manifestSha256: course.manifestSha256, selection: selection)
+            courseCode: course.code, version: course.version, manifestSha256: course.manifestSha256,
+            selection: selection, currentUnitId: currentUnitKey, onProgress: onProgress)
     }
 
-    /// Downloads a version that isn't on the device: its base (which is what makes it usable), then the saved choice.
-    /// Throws when the base can't be fetched; the choice's part is best effort.
+    /// Downloads a version that isn't on the device: its base, then the saved choice's part, in one go. A first
+    /// download can be opened once its base is in; an update replaces the version in use only once both are in.
+    /// Throws when either can't be fetched; files already in are kept for the next try.
     public func downloadVersion(
         course: CourseRef, currentUnitKey: String?,
         onProgress: @escaping @Sendable (DownloadProgress) -> Void = { _ in }
     ) async throws {
-        try await downloader.download(
-            courseCode: course.code, version: course.version, manifestSha256: course.manifestSha256, onProgress: onProgress)
-        await sync(course: course, currentUnitKey: currentUnitKey)
+        try await fetch(course: course, currentUnitKey: currentUnitKey, onProgress: onProgress)
     }
 
     /// What the modals size their choices from: the version's manifest and voices, and what is on the device.

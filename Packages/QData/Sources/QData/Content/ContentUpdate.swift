@@ -109,35 +109,57 @@ public struct IneligibleUpdateError: Error, Equatable, Sendable {
     public init() {}
 }
 
+/// The update's download finished without making it usable (its base alone): the pin was not moved.
+public struct UpdateNotUsableError: Error, Equatable, Sendable {
+    public init() {}
+}
+
 /// Downloads a newer course version, then rolls the pin forward.
 ///
-/// Atomic by construction: the new version lives under its own `course/<code>/v<N>/`
-/// tree and is marked complete only after its base verified, and the pin
-/// (`commit`) moves only after that. A hash mismatch, an interrupted download or a
-/// cancellation throws before `commit` runs, so the old version stays pinned,
-/// complete and usable. The old version is never touched.
+/// Atomic by construction: the new version lives under its own `course/<code>/v<N>/` tree and becomes usable only
+/// once its base and the learner's saved selection are in, and the pin (`commit`) moves only after that. A hash
+/// mismatch, an interrupted download, a cancellation or a download that leaves the version unusable throws before
+/// `commit` runs, so the old version stays pinned and in use. The old version is never touched.
 public struct ContentUpdater: Sendable {
     private let downloader: CourseDownloader
+    private let choices: DownloadChoiceStore?
 
-    public init(downloader: CourseDownloader) {
+    /// `choices` holds the learner's saved download choice; without one (or with none saved) the update brings the
+    /// learner's unit's lessons, as a first choice would.
+    public init(downloader: CourseDownloader, choices: DownloadChoiceStore? = nil) {
         self.downloader = downloader
+        self.choices = choices
     }
 
     /// `commit` receives the new version and performs the server roll-forward. `selection` is what of the new version
-    /// must be on the device first (by default its base; the saved choice's part follows once the learner's position
-    /// in it is known).
+    /// must be on the device first; by default the base plus the saved choice's part around `currentUnitKey` (the
+    /// learner's unit in the new version; nil starts at the first unit).
     public func accept(
         courseCode: String,
         offer: ContentUpdateOffer,
-        selection: DownloadSelection = .base,
+        selection: DownloadSelection? = nil,
+        currentUnitKey: String? = nil,
         onProgress: @escaping @Sendable (DownloadProgress) -> Void = { _ in },
         commit: @Sendable (Int) async throws -> Void
     ) async throws {
         guard offer.canUpdate else { throw IneligibleUpdateError() }
+        let plan: DownloadSelection
+        if let selection {
+            plan = selection
+        } else {
+            let manifest = try await downloader.manifest(
+                courseCode: courseCode, version: offer.version, manifestSha256: offer.manifestSha256)
+            plan = DownloadWindow.selection(
+                choice: choices?.choice(courseCode: courseCode), unitIds: manifest.units.map { $0.id },
+                currentUnitKey: currentUnitKey)
+        }
         try await downloader.download(
-            courseCode: courseCode, version: offer.version,
-            manifestSha256: offer.manifestSha256, selection: selection, onProgress: onProgress)
+            courseCode: courseCode, version: offer.version, manifestSha256: offer.manifestSha256,
+            selection: plan, currentUnitId: currentUnitKey, onProgress: onProgress)
         try Task.checkCancellation()
+        guard downloader.isUsable(courseCode: courseCode, version: offer.version, manifestSha256: offer.manifestSha256) else {
+            throw UpdateNotUsableError()
+        }
         try await commit(offer.version)
     }
 

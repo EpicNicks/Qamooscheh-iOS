@@ -88,8 +88,9 @@ public struct PathServices: @unchecked Sendable {
         // The downloader checks and fills the device's own store, never the files fetched for reading.
         let diskStore = (contentStore as? RemoteContentStore)?.diskStore ?? contentStore
         let downloader = CourseDownloader(cdn: CdnClient(baseURL: cdnBaseURL), store: diskStore)
-        let updater = ContentUpdater(downloader: downloader)
-        let offline = OfflineDownloads(downloader: downloader, choices: UserDefaultsDownloadChoiceStore())
+        let choices = UserDefaultsDownloadChoiceStore()
+        let updater = ContentUpdater(downloader: downloader, choices: choices)
+        let offline = OfflineDownloads(downloader: downloader, choices: choices)
         // Start watching the connection now, so the first bootstrap already knows whether it is on Wi-Fi.
         _ = currentNetworkKind()
 
@@ -114,11 +115,16 @@ public struct PathServices: @unchecked Sendable {
             applyUpdate: { code, offer, onProgress in
                 guard isSafeCode(code) else { throw URLError(.badURL) }
                 let rolled = RolledForward()
-                try await updater.accept(courseCode: code, offer: offer, onProgress: onProgress, commit: { version in
-                    let response: BootstrapResponse = try await client.send(
-                        .post, "/v1/courses/\(code)/roll-forward", body: RollForwardRequest(toVersion: version))
-                    rolled.bootstrap = response
-                })
+                // Where the learner lands in the new version, so the saved choice's window is downloaded around it.
+                let preview: RollForwardPreviewResponse? = try? await client.send(
+                    .get, "/v1/courses/\(code)/roll-forward-preview?toVersion=\(offer.version)")
+                try await updater.accept(
+                    courseCode: code, offer: offer, currentUnitKey: preview?.to?.unitKey, onProgress: onProgress,
+                    commit: { version in
+                        let response: BootstrapResponse = try await client.send(
+                            .post, "/v1/courses/\(code)/roll-forward", body: RollForwardRequest(toVersion: version))
+                        rolled.bootstrap = response
+                    })
                 guard let bootstrap = rolled.bootstrap else { throw URLError(.badServerResponse) }
                 return bootstrap
             },

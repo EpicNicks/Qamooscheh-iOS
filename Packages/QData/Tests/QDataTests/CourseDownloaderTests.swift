@@ -92,6 +92,7 @@ final class CourseDownloaderTests: XCTestCase {
             "course/fa/v3/themes.json", "course/fa/v3/audio.json", "course/fa/v3/skills/s1.json",
             "course/fa/v3/lessons/l1.json", "audio/\(audio).mp3", "audio/\(variant).mp3",
             "course/fa/v3/.complete", "course/fa/v3/manifest.json", "course/fa/v3/.selection",
+            "course/fa/v3/.usable", "course/fa/v3/.units/u1.json",
         ]
     }
 

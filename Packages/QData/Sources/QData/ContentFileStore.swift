@@ -48,6 +48,54 @@ public enum ContentStoreKeys {
         try store.write(Data(manifestSha256.lowercased().utf8), to: completeMarker(courseCode: courseCode, version: version))
     }
 
+    /// Marker written with the selection marker once a version's base and the plan's selection are both in: an update
+    /// may replace an older version on the device only from then on. Holds the manifest hash, as `.complete` does.
+    public static func usableMarker(courseCode: String, version: Int) -> String {
+        "course/\(courseCode)/v\(version)/.usable"
+    }
+
+    public static func markUsable(_ store: ContentFileStore, courseCode: String, version: Int, manifestSha256: String) throws {
+        try store.write(Data(manifestSha256.lowercased().utf8), to: usableMarker(courseCode: courseCode, version: version))
+    }
+
+    /// Whether a version may be the one in use: its base is in and either the plan's selection is in too (`.usable`,
+    /// or a `.selection` marker) or no older version of the course is on the device (a first download shows the road
+    /// once its base is in).
+    public static func isUsable(_ store: ContentFileStore, courseCode: String, version: Int, manifestSha256: String) -> Bool {
+        guard isComplete(store, courseCode: courseCode, version: version, manifestSha256: manifestSha256) else { return false }
+        if hasUsableMarker(store, courseCode: courseCode, version: version, manifestSha256: manifestSha256) { return true }
+        return !hasOlderComplete(store, courseCode: courseCode, below: version)
+    }
+
+    /// Whether the version's selection is recorded whole: `.usable` with this manifest hash, or a `.selection` marker.
+    /// A version made whole before `.usable` existed has only `.selection`, and stays usable. The downloader writes
+    /// `.selection` only with `.usable`, or for a version that is usable already (a first download's base), so the
+    /// marker alone never lets an unfinished update take over.
+    static func hasUsableMarker(_ store: ContentFileStore, courseCode: String, version: Int, manifestSha256: String) -> Bool {
+        if let data = try? store.read(usableMarker(courseCode: courseCode, version: version)),
+           let text = String(data: data, encoding: .utf8) {
+            return text.lowercased() == manifestSha256.lowercased()
+        }
+        return store.exists(selectionMarker(courseCode: courseCode, version: version))
+    }
+
+    /// Whether any version of the course below `version` has its base on the device.
+    static func hasOlderComplete(_ store: ContentFileStore, courseCode: String, below version: Int) -> Bool {
+        var candidate = version - 1
+        while candidate >= 0 {
+            if store.exists(completeMarker(courseCode: courseCode, version: candidate)) { return true }
+            candidate -= 1
+        }
+        return false
+    }
+
+    /// One unit's checkpoint in a version: written once every file the unit's part of a selection names is in.
+    public static func unitCheckpoint(courseCode: String, version: Int, unitId: String) -> String {
+        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_")
+        let name = unitId.addingPercentEncoding(withAllowedCharacters: allowed) ?? "unit"
+        return "course/\(courseCode)/v\(version)/.units/\(name).json"
+    }
+
     static func validate(_ key: String) throws {
         let parts = key.split(separator: "/", omittingEmptySubsequences: false)
         let bad = key.isEmpty || key.hasPrefix("/") || key.contains("\\")

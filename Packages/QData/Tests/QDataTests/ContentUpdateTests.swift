@@ -135,7 +135,37 @@ final class ContentUpdateTests: XCTestCase {
 
         XCTAssertEqual(committed.all, [4])
         XCTAssertTrue(isComplete(store, 4))
+        XCTAssertTrue(ContentStoreKeys.isUsable(store, courseCode: "fa", version: 4, manifestSha256: manifestSha(4)))
+        XCTAssertNotNil(try store.read("course/fa/v4/skills/s1.json"), "the learner's unit came with the update")
         XCTAssertTrue(isComplete(store, 3), "old version stays usable")
+    }
+
+    func testAcceptDownloadsTheSavedChoiceBeforeCommitting() async throws {
+        let (store, _) = try await installed(serving: world())
+        let choices = InMemoryDownloadChoiceStore(["fa": OfflineDownloadChoice(text: .currentUnit, audio: .wholeCourse, voices: ["v1"])])
+        let updater = ContentUpdater(downloader: makeDownloader(store), choices: choices)
+        let committed = Counter()
+        let offer = ContentUpdateOffer(version: 4, manifestSha256: manifestSha(4), eligible: true)
+        try await updater.accept(courseCode: "fa", offer: offer, currentUnitKey: "u1") { committed.record($0) }
+
+        XCTAssertEqual(committed.all, [4])
+        XCTAssertNotNil(try store.read("audio/\(audioSha).mp3"), "the saved audio choice came before the pin moved")
+        let pin = CourseRef(code: "fa", version: 4, manifestSha256: manifestSha(4))
+        XCTAssertEqual(DownloadedCourses.contentCourse(pin, store: store), pin)
+    }
+
+    func testAnUpdateLeftUnusableIsNeverCommitted() async throws {
+        let (store, updater) = try await installed(serving: world())
+        let committed = Counter()
+        let offer = ContentUpdateOffer(version: 4, manifestSha256: manifestSha(4), eligible: true)
+        do {
+            try await updater.accept(courseCode: "fa", offer: offer, selection: .base) { committed.record($0) }
+            XCTFail("expected the base alone to leave the update unusable")
+        } catch is UpdateNotUsableError {
+        }
+        XCTAssertEqual(committed.all, [])
+        let pin = CourseRef(code: "fa", version: 4, manifestSha256: manifestSha(4))
+        XCTAssertEqual(DownloadedCourses.contentCourse(pin, store: store).version, 3, "the older version stays in use")
     }
 
     func testManifestHashMismatchKeepsOldAndDoesNotCommit() async throws {
