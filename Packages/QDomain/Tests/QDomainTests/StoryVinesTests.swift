@@ -10,7 +10,7 @@ final class StoryVinesTests: XCTestCase {
         PathPositionInput(skills: [PathSkillInput(skillKey: key, title: key, category: .standard)])
     }
 
-    /// `anchor` nil: before the first lesson (Android's -1).
+    /// `anchor` -1: before the first lesson; nil: no recorded anchor, read as after the last lesson.
     private func story(_ key: String, anchor: Int?) -> PathSkillInput {
         PathSkillInput(skillKey: key, title: key, category: .story, afterPosition: anchor)
     }
@@ -45,9 +45,15 @@ final class StoryVinesTests: XCTestCase {
     }
 
     func testStoriesBeforeTheFirstLessonHangFromAStretchOfRoadDownToIt() {
-        let heads = vines(unit("a", story("s", anchor: nil))).filter { $0.kind == .head }
+        let heads = vines(unit("a", story("s", anchor: -1))).filter { $0.kind == .head }
         XCTAssertEqual(heads.count, 1)
         XCTAssertEqual(heads.first?.grown, true)
+    }
+
+    func testAStoryWithNoRecordedAnchorHangsFromTheTailNotTheHead() {
+        let all = vines(unit("a", story("s", anchor: nil)))
+        XCTAssertTrue(all.filter { $0.kind == .head }.isEmpty)
+        XCTAssertEqual(all.filter { $0.kind == .tail }.map { $0.storyKeys }, [["s"]])
     }
 
     func testFinishingALessonReportsTheStoriesItOpened() {
