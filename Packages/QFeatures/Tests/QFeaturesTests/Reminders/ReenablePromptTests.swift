@@ -17,6 +17,7 @@ private final class PromptCenter: ReminderCenter, @unchecked Sendable {
     }
     func schedule(_ reminders: [PlannedReminder], calendar: Calendar) async {}
     func removeAllReminders() async {}
+    func postNow(id: String, body: String) async {}
 }
 
 private final class Clock: @unchecked Sendable {

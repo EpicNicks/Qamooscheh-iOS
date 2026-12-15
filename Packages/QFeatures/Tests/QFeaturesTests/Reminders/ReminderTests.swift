@@ -43,6 +43,7 @@ private final class FakeCenter: ReminderCenter, @unchecked Sendable {
         log.append("removeAll")
         scheduledAll = []
     }
+    func postNow(id: String, body: String) async {}
 }
 
 final class ReminderPlannerTests: XCTestCase {

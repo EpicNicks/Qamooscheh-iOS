@@ -21,6 +21,7 @@ struct QamooschehApp: App {
 
     /// The app's one course download coordinator (course download items w2-w5 hook in `CourseDownloadsWiring`).
     private let downloads: AppCourseDownloads?
+    private let downloadAlerts: CourseDownloadAlerts // w5-download-alert: finished/failed notification observer
 
     /// Bumped on sign-out or an expired session; recreates the gates so they read the cleared session and show login.
     @State private var sessionEpoch = 0
@@ -78,6 +79,7 @@ struct QamooschehApp: App {
         self.lessons = lessonEnvironment
         // w4-live-activity: the course download Live Activity. w2 merge: pass the app-scoped coordinator, drop the stand-in.
         CourseDownloadLiveActivity.observe(CourseDownloadLiveActivity.standInCoordinator())
+        self.downloadAlerts = MainActor.assumeIsolated { CourseDownloadAlerts.live(coordinator: CourseDownloadAlerts.placeholderCoordinator()) } // w5: w2's merge passes the app-scoped coordinator here
     }
 
     var body: some Scene {
