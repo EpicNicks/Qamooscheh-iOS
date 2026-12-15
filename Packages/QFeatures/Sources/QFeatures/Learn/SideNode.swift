@@ -11,17 +11,21 @@ public struct SideNodeView: View {
     private let size: CGFloat?
     private let theme: PathTheme
     private let palette: AppPalette?
+    private let leafOpen: Bool
     private let onTap: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
 
-    /// - Parameter size: the node's width; the theme's `sideNodeSize` when nil. A phone's is smaller.
+    /// - Parameters:
+    ///   - size: the node's width; the theme's `sideNodeSize` when nil. A phone's is smaller.
+    ///   - leafOpen: whether the leaf under it is fully open, so the title sits on its palm (see `LeafLabel`).
     public init(
         skill: PathSkill,
         locked: Bool,
         size: CGFloat? = nil,
         theme: PathTheme = .standard,
         palette: AppPalette? = nil,
+        leafOpen: Bool = false,
         onTap: @escaping () -> Void = {}
     ) {
         self.skill = skill
@@ -29,6 +33,7 @@ public struct SideNodeView: View {
         self.size = size
         self.theme = theme
         self.palette = palette
+        self.leafOpen = leafOpen
         self.onTap = onTap
     }
 
@@ -38,7 +43,9 @@ public struct SideNodeView: View {
         let color: UInt32 = locked ? p.textMuted : (skill.completed ? p.text : p.current)
         Button(action: onTap) {
             ZStack {
-                TitlePlate(text: skill.title, color: color, check: skill.completed ? p.primary : nil, palette: p)
+                LeafLabel(open: leafOpen, nodeHeight: skillNodeHeight(width)) {
+                    TitlePlate(text: skill.title, color: color, check: skill.completed ? p.primary : nil, palette: p)
+                }
             }
             .frame(width: width, height: skillNodeHeight(width))
             .contentShape(Rectangle())
