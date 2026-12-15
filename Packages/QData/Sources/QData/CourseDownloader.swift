@@ -63,7 +63,7 @@ public struct CourseDownloader: Sendable {
     private let store: ContentFileStore
     private let fetcher: ContentFetcher
     /// Where the files it keeps are downloaded, when not through `fetcher` (a background session).
-    private let files: StoreFileDownloading?
+    private let storeFiles: StoreFileDownloading?
     private let parallelism: Int
     private let retryDelay: TimeInterval
 
@@ -85,14 +85,14 @@ public struct CourseDownloader: Sendable {
         self.cdn = cdn
         self.store = store
         self.fetcher = RetryingContentFetcher(fetcher, retryDelay: retryDelay)
-        self.files = files
+        self.storeFiles = files
         self.parallelism = max(1, parallelism)
         self.retryDelay = retryDelay
     }
 
     /// The learner cancelled: transfers still under way on `files` stop. Files already in are kept.
     public func cancelTransfers() {
-        files?.cancelAll()
+        storeFiles?.cancelAll()
     }
 
     /// True when the version's base is on disk (the version can be opened offline).
@@ -515,7 +515,7 @@ public struct CourseDownloader: Sendable {
         try Task.checkCancellation()
         tracker.discover(unique.count)
         let missed = Counter()
-        let width = files == nil ? parallelism : max(1, unique.count)
+        let width = storeFiles == nil ? parallelism : max(1, unique.count)
         try await withThrowingTaskGroup(of: Void.self) { group in
             var iterator = unique.makeIterator()
             var running = 0
@@ -562,7 +562,7 @@ public struct CourseDownloader: Sendable {
                 return
             }
         }
-        if let files {
+        if let files = storeFiles {
             try await place(target, with: files)
             tracker.finished()
             return
