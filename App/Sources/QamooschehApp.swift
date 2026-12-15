@@ -76,6 +76,8 @@ struct QamooschehApp: App {
             return result
         }
         self.lessons = lessonEnvironment
+        // w4-live-activity: the course download Live Activity. w2 merge: pass the app-scoped coordinator, drop the stand-in.
+        CourseDownloadLiveActivity.observe(CourseDownloadLiveActivity.standInCoordinator())
     }
 
     var body: some Scene {

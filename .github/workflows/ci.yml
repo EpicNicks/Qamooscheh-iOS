@@ -30,7 +30,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        package: [QModel, QDomain, QNetwork, QData, QGrader, QDesign, QKeyboard, QFeatures]
+        package: [QModel, QDomain, QNetwork, QData, QGrader, QDesign, QKeyboard, QActivity, QFeatures]
     steps:
       - uses: actions/checkout@v4
       - name: select Xcode
