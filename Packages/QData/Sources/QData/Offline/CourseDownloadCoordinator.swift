@@ -1,6 +1,7 @@
 import Combine
 import Foundation
 import QModel
+import QNetwork
 
 /// Runs one job's download. The coordinator's seam: `CourseDownloaderRunner` in the app, a fake in tests.
 public protocol CourseDownloadRunning: Sendable {
@@ -10,6 +11,12 @@ public protocol CourseDownloadRunning: Sendable {
     func size(_ job: CourseDownloadJob) async -> DownloadSize?
     /// Downloads the job's base and its plan. Resumable: files already on the device are kept.
     func run(_ job: CourseDownloadJob, onProgress: @escaping @Sendable (DownloadProgress) -> Void) async throws
+    /// The learner cancelled: transfers that go on without the run (a background session) stop too.
+    func cancelTransfers()
+}
+
+extension CourseDownloadRunning {
+    public func cancelTransfers() {}
 }
 
 /// Runs jobs with a `CourseDownloader`, whose `ContentFetcher` decides how files are fetched.
@@ -33,6 +40,10 @@ public struct CourseDownloaderRunner: CourseDownloadRunning {
     public func size(_ job: CourseDownloadJob) async -> DownloadSize? {
         guard let sizer else { return nil }
         return await sizer(job)
+    }
+
+    public func cancelTransfers() {
+        downloader.cancelTransfers()
     }
 
     public func run(_ job: CourseDownloadJob, onProgress: @escaping @Sendable (DownloadProgress) -> Void) async throws {
@@ -176,6 +187,8 @@ public final class CourseDownloadCoordinator: ObservableObject {
         job.cancelled = true
         jobs.save(job)
         if let run = runs.removeValue(forKey: course.code) { run.task?.cancel() }
+        // The background session's transfers stop too; the kept job resumes them on the next launch.
+        runner.cancelTransfers()
         publish(job, .cancelled)
     }
 
@@ -352,5 +365,25 @@ public final class CourseDownloadCoordinator: ObservableObject {
         status.state = state
         if let progress { status.progress = progress }
         statuses[job.courseCode] = status
+    }
+}
+
+extension CourseDownloadCoordinator {
+    /// The app's coordinator: files on the background session `transfers`, jobs and choices in UserDefaults, the
+    /// system's connection.
+    public static func background(
+        transfers: BackgroundContentDownloads = .shared, cdnBaseURL: URL = ContentCdn.defaultBaseURL
+    ) -> CourseDownloadCoordinator {
+        let downloader = CourseDownloader(
+            cdn: CdnClient(baseURL: cdnBaseURL), store: BackgroundContentDownloads.appContentStore(),
+            fetcher: URLSessionContentFetcher(), files: transfers)
+        #if canImport(Network)
+        let network: @Sendable () -> NetworkKind = { SystemNetworkCost.shared.current() }
+        #else
+        let network: @Sendable () -> NetworkKind = { .unknown }
+        #endif
+        return CourseDownloadCoordinator(
+            runner: CourseDownloaderRunner(downloader: downloader),
+            jobs: UserDefaultsCourseDownloadJobStore(), choices: UserDefaultsDownloadChoiceStore(), network: network)
     }
 }

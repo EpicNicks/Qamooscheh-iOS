@@ -13,6 +13,8 @@ packages:
     path: Packages/QDesign
   QFeatures:
     path: Packages/QFeatures
+  QData:
+    path: Packages/QData
   SnapshotTesting:
     url: https://github.com/pointfreeco/swift-snapshot-testing
     exactVersion: 1.17.6
@@ -29,6 +31,7 @@ targets:
     dependencies:
       - package: QDesign
       - package: QFeatures
+      - package: QData
       - package: GoogleSignIn
         product: GoogleSignIn
     settings:

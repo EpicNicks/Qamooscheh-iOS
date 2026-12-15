@@ -114,6 +114,62 @@ final class CourseDownloaderTests: XCTestCase {
         XCTAssertEqual(last.done, 9)
     }
 
+    /// The downloader with every kept file on a background session that serves the fixture; reads stay foreground.
+    private func makeBackgroundDownloader(
+        _ store: ContentFileStore, _ files: [String: String], session: FakeTransferSession = FakeTransferSession()
+    ) -> CourseDownloader {
+        let downloads = BackgroundContentDownloads(store: store, identifier: "test") { _ in session }
+        session.onResume = { [weak downloads] task in
+            DispatchQueue.global().async {
+                guard let downloads, let key = task.taskDescription else { return }
+                let body = files[task.url.path]
+                let location = (try? temporaryDownload(body ?? "")) ?? URL(fileURLWithPath: "/nonexistent")
+                downloads.finished(
+                    taskIdentifier: task.taskIdentifier, key: key, url: task.url, status: body == nil ? 404 : 200, location: location)
+                downloads.completed(taskIdentifier: task.taskIdentifier, key: key, error: nil)
+            }
+        }
+        let foreground = StubURLProtocol.makeSession()
+        let cdn = CdnClient(baseURL: URL(string: "https://cdn.test")!, session: foreground)
+        return CourseDownloader(
+            cdn: cdn, store: store, fetcher: URLSessionContentFetcher(session: foreground), files: downloads, retryDelay: 0)
+    }
+
+    func testBackgroundSessionLandsEveryFileThenWritesCheckpointAndMarkers() async throws {
+        serve(fixture())
+        let store = InMemoryContentStore()
+        let session = FakeTransferSession()
+        let downloader = makeBackgroundDownloader(store, fixture(), session: session)
+        try await downloader.download(courseCode: "fa", version: 3, manifestSha256: manifestSha, selection: whole)
+
+        XCTAssertEqual(store.keys, expectedKeys(audioSha, variantSha))
+        XCTAssertTrue(downloader.isUsable(courseCode: "fa", version: 3, manifestSha256: manifestSha))
+        // Every kept file went through the background session, once, tagged with its store key.
+        let tagged = session.created.compactMap { $0.taskDescription }
+        XCTAssertEqual(tagged.count, Set(tagged).count)
+        XCTAssertEqual(Set(tagged), expectedKeys(audioSha, variantSha).subtracting([
+            "course/fa/v3/.complete", "course/fa/v3/manifest.json", "course/fa/v3/.selection",
+            "course/fa/v3/.usable", "course/fa/v3/.units/u1.json",
+        ]))
+    }
+
+    func testBackgroundFailureLeavesNoSelectionOrCheckpoint() async throws {
+        var files = fixture()
+        files["/audio/\(variantSha).mp3"] = nil
+        serve(fixture())
+        let store = InMemoryContentStore()
+        let downloader = makeBackgroundDownloader(store, files)
+        do {
+            try await downloader.download(courseCode: "fa", version: 3, manifestSha256: manifestSha, selection: whole)
+            XCTFail("expected a failure")
+        } catch let error as CdnFetchError {
+            XCTAssertEqual(error.status, 404)
+        }
+        XCTAssertTrue(downloader.isComplete(courseCode: "fa", version: 3, manifestSha256: manifestSha))
+        XCTAssertNil(downloader.appliedSelection(courseCode: "fa", version: 3))
+        XCTAssertFalse(store.keys.contains("course/fa/v3/.units/u1.json"))
+    }
+
     func testProgressIsMonotonic() async throws {
         serve(fixture())
         let log = ProgressLog()
