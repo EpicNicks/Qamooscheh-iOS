@@ -22,6 +22,10 @@ public struct CourseDownloadActivityAttributes: Codable, Hashable, Sendable {
 public struct CourseDownloadActivityContent: Codable, Hashable, Sendable {
     public enum Phase: String, Codable, Hashable, Sendable {
         case downloading
+        /// Sitting out the delay before a retry; the activity stays, showing why.
+        case waiting
+        /// Waiting for a connection.
+        case waitingOffline
         case complete
         case failed
         case cancelled
@@ -45,9 +49,15 @@ public struct CourseDownloadActivityContent: Codable, Hashable, Sendable {
 
     public var title: String { CourseDownloadActivityText.title }
 
-    /// "<size> · <done> of <total> files", either part left out while unknown; nil when both are.
+    /// "<size> · <done> of <total> files", either part left out while unknown; nil when both are. While waiting, the
+    /// app's waiting line instead.
     public var text: String? {
-        CourseDownloadActivityText.text(bytes: bytes, approximate: approximate, done: done, total: total)
+        switch phase {
+        case .waiting: return CourseDownloadActivityText.waitingToRetry
+        case .waitingOffline: return CourseDownloadActivityText.waitingOffline
+        case .downloading, .complete, .failed, .cancelled:
+            return CourseDownloadActivityText.text(bytes: bytes, approximate: approximate, done: done, total: total)
+        }
     }
 
     /// The progress bar runs without a figure until the total is known.
@@ -64,6 +74,9 @@ public struct CourseDownloadActivityContent: Codable, Hashable, Sendable {
 public enum CourseDownloadActivityText {
     public static let title = "Downloading your course"
     public static let cancel = "Cancel"
+    /// `CourseDownloadState.waiting` labels (exact copy).
+    public static let waitingOffline = "Waiting for a connection to download your course\u{2026}"
+    public static let waitingToRetry = "Your course download was interrupted. It will try again shortly."
 
     private static let megabyte: Int64 = 1_000_000
 
