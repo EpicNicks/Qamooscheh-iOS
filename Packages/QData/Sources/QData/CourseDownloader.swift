@@ -52,13 +52,18 @@ public struct SelectionFiles: Equatable, Sendable {
 public struct CourseDownloader: Sendable {
     private let cdn: CdnClient
     private let store: ContentFileStore
-    private let session: URLSession
+    private let fetcher: ContentFetcher
     private let parallelism: Int
 
     public init(cdn: CdnClient, store: ContentFileStore, session: URLSession = .shared, parallelism: Int = 6) {
+        self.init(cdn: cdn, store: store, fetcher: URLSessionContentFetcher(session: session), parallelism: parallelism)
+    }
+
+    /// Reads every file through `fetcher` (a background session, say).
+    public init(cdn: CdnClient, store: ContentFileStore, fetcher: ContentFetcher, parallelism: Int = 6) {
         self.cdn = cdn
         self.store = store
-        self.session = session
+        self.fetcher = fetcher
         self.parallelism = max(1, parallelism)
     }
 
@@ -368,12 +373,7 @@ public struct CourseDownloader: Sendable {
     }
 
     fileprivate func fetchData(_ url: URL) async throws -> Data {
-        let (data, response) = try await session.data(from: url)
-        guard let http = response as? HTTPURLResponse else { throw InvalidResponseError() }
-        guard (200..<300).contains(http.statusCode) else {
-            throw CdnFetchError(url: url.absoluteString, status: http.statusCode)
-        }
-        return data
+        try await fetcher.fetch(url)
     }
 
     private func fetchOne(_ target: Target, _ tracker: Tracker) async throws {
