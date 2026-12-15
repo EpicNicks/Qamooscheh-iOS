@@ -16,13 +16,13 @@ public enum RoadRow: Equatable, Sendable {
 }
 
 /// The unit's rows: each standard position, immediately followed by the side lessons anchored to it (in published
-/// order); side lessons anchored before the first position come first. Only stories and listening lessons branch off;
-/// conversations and songs stay in their library page. A side lesson whose anchor is past the end hangs off the last position.
+/// order); side lessons anchored before the first position (-1) come first. Only stories and listening lessons branch off;
+/// conversations and songs stay in their library page. A side lesson with no anchor, or one past the end, hangs off the last position.
 public func buildRoadRows(_ unit: PathUnit) -> [RoadRow] {
     let last = unit.standardPositions.count - 1
     let sides = unit.otherSkills.filter { $0.category.branchesOffRoad }
-    // No recorded Parsle before it (nil) is "before the first position" (-1), as web's anchorPositionIndex.
-    func anchor(_ skill: PathSkill) -> Int { min(skill.afterPosition ?? -1, last) }
+    // No recorded anchor (nil), or one past the end, hangs off the last position, as Android's anchorOf.
+    func anchor(_ skill: PathSkill) -> Int { min(skill.afterPosition ?? last, last) }
     func rows(after index: Int) -> [RoadRow] {
         sides.filter { anchor($0) == index }.map { .side($0, sidePathSide(unitKey: $0.unitKey, skillKey: $0.skillKey)) }
     }

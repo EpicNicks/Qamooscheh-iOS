@@ -28,7 +28,8 @@ public struct PathSkillInput: Equatable, Sendable {
     /// The narrative this skill is a chapter of, if any.
     public var arc: String?
     /// For a side lesson (story, listening): the index in the unit's standard positions of the Parsle it follows,
-    /// or nil when no standard position comes before it. Unused by standard skills.
+    /// -1 when no standard position comes before it (Android's anchorPositionIndex). nil (none recorded) is read as
+    /// after the unit's last position. Unused by standard skills.
     public var afterPosition: Int?
 
     public init(skillKey: String, title: String, category: SkillCategory, arc: String? = nil, afterPosition: Int? = nil) {
@@ -257,8 +258,8 @@ public func computePathProgress(
 
         let otherStatus: SkillStatus = unitIndex <= currentUnitIndex ? .unlocked : .locked
         let otherSkills = unit.otherSkills.map { s -> PathSkill in
-            // `afterPosition` nil: before the first lesson (Android's -1).
-            let anchor = s.afterPosition ?? -1
+            // No recorded anchor (nil): after the unit's last position, as Android.
+            let anchor = s.afterPosition ?? (standardPositions.count - 1)
             let anchorCompleted = standardPositions.indices.contains(anchor)
                 && standardPositions[anchor].skills.contains(where: { $0.completed })
             let roadStatus = storyRoadStatus(

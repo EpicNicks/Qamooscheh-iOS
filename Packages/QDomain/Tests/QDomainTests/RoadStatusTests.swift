@@ -5,7 +5,7 @@ import XCTest
 final class RoadStatusTests: XCTestCase {
     private func lesson(_ key: String) -> PathSkillInput { PathSkillInput(skillKey: key, title: key, category: .standard) }
 
-    /// `after` nil: before the first lesson (Android's -1).
+    /// `after` -1: before the first lesson; nil: no recorded anchor, read as after the last lesson.
     private func side(_ key: String, _ category: SkillCategory = .story, after: Int?) -> PathSkillInput {
         PathSkillInput(skillKey: key, title: key, category: category, afterPosition: after)
     }
@@ -30,7 +30,13 @@ final class RoadStatusTests: XCTestCase {
     }
 
     func testAStoryBeforeTheFirstLessonIsOpenFromTheStart() {
-        XCTAssertEqual(storyStatus(unitOf(["a"], [side("early", after: nil)]), "early"), .unlocked)
+        XCTAssertEqual(storyStatus(unitOf(["a"], [side("early", after: -1)]), "early"), .unlocked)
+    }
+
+    func testAStoryWithNoRecordedAnchorOpensOnceTheLastLessonIsPassed() {
+        let others = [side("loose", after: nil)]
+        XCTAssertEqual(storyStatus(unitOf(["a", "b"], others, cursor: "b"), "loose"), .locked)
+        XCTAssertEqual(storyStatus(unitOf(["a", "b"], others, cursor: "b", completed: ["b"]), "loose"), .unlocked)
     }
 
     func testAStoryOpensWhenItsAnchorIsAlreadyCompletedOrItIsDoneItself() {

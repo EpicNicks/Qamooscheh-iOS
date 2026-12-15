@@ -226,6 +226,7 @@ public extension CourseContentReader {
             var others: [PathSkillInput] = []
             for position in unit.positions {
                 var lessons: [PathSkillInput] = []
+                var sides: [PathSkillInput] = []
                 for skillRef in position.skills {
                     let header = try skill(course, path: skillRef.path)
                     // The artifact's category (QModel) as the path's own (QDomain).
@@ -234,15 +235,20 @@ public extension CourseContentReader {
                     if category == .unknown { continue }
                     let input = PathSkillInput(
                         skillKey: skillRef.id, title: header?.title ?? skillRef.id,
-                        category: category, arc: header?.arc,
-                        afterPosition: standard.isEmpty ? nil : standard.count - 1)
+                        category: category, arc: header?.arc)
                     if category == QDomain.SkillCategory.standard {
                         lessons.append(input)
                     } else {
-                        others.append(input)
+                        sides.append(input)
                     }
                 }
                 if !lessons.isEmpty { standard.append(PathPositionInput(skills: lessons)) }
+                // Each side lesson remembers the last standard position before it, -1 before the first; one sharing a
+                // position with lessons anchors to that same position (Android splitUnitPositions).
+                for var side in sides {
+                    side.afterPosition = standard.count - 1
+                    others.append(side)
+                }
             }
             inputs.append(PathUnitInput(unitKey: unit.id, title: unit.title, standardPositions: standard, otherSkills: others))
         }

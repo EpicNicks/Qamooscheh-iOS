@@ -39,13 +39,15 @@ public func sidePathSkills(_ unit: PathUnit, category: SkillCategory) -> [PathSk
 }
 
 /// Whether a side lesson on the road is still locked: its unit has not been reached, or the Parsle it follows is not
-/// passed yet (every standard position before the cursor reads `.unlocked`). One following no Parsle opens with its unit.
+/// passed yet (every standard position before the cursor reads `.unlocked`). One before the first Parsle (-1) opens with
+/// its unit; one with no recorded anchor (nil) follows the unit's last position, as on the road.
 /// Web's storyRoadStatus also opens it once the lesson itself is done, or once its Parsle is done (the cursor clamps on
 /// the course's last lesson, so a trailing side lesson would otherwise stay locked for good).
 public func sidePathLocked(_ skill: PathSkill, in unit: PathUnit) -> Bool {
     if skill.status == .locked { return true }
     if skill.completed { return false }
-    guard let anchor = skill.afterPosition, unit.standardPositions.indices.contains(anchor) else { return false }
+    let anchor = skill.afterPosition ?? (unit.standardPositions.count - 1)
+    guard unit.standardPositions.indices.contains(anchor) else { return false }
     let position = unit.standardPositions[anchor]
     if position.skills.contains(where: { $0.completed }) { return false }
     return position.status != .unlocked
