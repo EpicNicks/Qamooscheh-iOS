@@ -6,14 +6,48 @@ public typealias AudioMap = [String: [String]]
 public typealias SlowAudioMap = [String: String]
 
 
-/// Pointer from a parent artifact to a child JSON file.
+/// Pointer from a parent artifact to a child JSON file. A manifest's unit entries (C# `ManifestUnitRef`) also carry
+/// download sizes; a unit's skill entries never do. Both size fields are absent in versions published before them.
 public struct ManifestRef: Codable, Equatable, Sendable {
     public var id: String
     public var path: String
+    /// The unit's text: its unit JSON plus every skill JSON it lists, in bytes as published.
+    public var bytes: Int64?
+    /// Voice id to the bytes of the distinct recordings the unit's lessons play in that voice, plus the word recordings
+    /// of the lexemes it introduces. A recording two units share counts in both.
+    public var audioBytes: [String: Int64]?
 
-    public init(id: String, path: String) {
+    public init(id: String, path: String, bytes: Int64? = nil, audioBytes: [String: Int64]? = nil) {
         self.id = id
         self.path = path
+        self.bytes = bytes
+        self.audioBytes = audioBytes
+    }
+}
+
+/// A manifest unit entry (backend `ManifestUnitRef`): a `ManifestRef` with its sizes.
+public typealias ManifestUnitRef = ManifestRef
+
+/// The manifest's `sizes` (backend `ManifestSizes`): the parts of a version no unit owns.
+public struct ManifestSizes: Codable, Equatable, Sendable {
+    /// lexemes.json, themes.json, audio.json and verbs.json together; every download needs them.
+    public var indexBytes: Int64
+    /// Every standalone (theme) lesson under `lessons/`.
+    public var themeLessonBytes: Int64
+    /// Voice id to the bytes of the distinct recordings those lessons use.
+    public var themeLessonAudioBytes: [String: Int64]
+
+    public init(indexBytes: Int64, themeLessonBytes: Int64 = 0, themeLessonAudioBytes: [String: Int64] = [:]) {
+        self.indexBytes = indexBytes
+        self.themeLessonBytes = themeLessonBytes
+        self.themeLessonAudioBytes = themeLessonAudioBytes
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        indexBytes = try c.decodeIfPresent(Int64.self, forKey: .indexBytes) ?? 0
+        themeLessonBytes = try c.decodeIfPresent(Int64.self, forKey: .themeLessonBytes) ?? 0
+        themeLessonAudioBytes = try c.decodeIfPresent([String: Int64].self, forKey: .themeLessonAudioBytes) ?? [:]
     }
 }
 
@@ -26,8 +60,10 @@ public struct CourseManifest: Codable, Equatable, Sendable {
     public var themeIndexPath: String?
     public var audioIndexPath: String?
     public var verbIndexPath: String?
+    /// Download sizes of the shared index files and theme lessons; nil in versions published before them.
+    public var sizes: ManifestSizes?
 
-    public init(courseCode: String, version: Int, units: [ManifestRef], lexemeIndexPath: String, themeIndexPath: String? = nil, audioIndexPath: String? = nil, verbIndexPath: String? = nil) {
+    public init(courseCode: String, version: Int, units: [ManifestRef], lexemeIndexPath: String, themeIndexPath: String? = nil, audioIndexPath: String? = nil, verbIndexPath: String? = nil, sizes: ManifestSizes? = nil) {
         self.courseCode = courseCode
         self.version = version
         self.units = units
@@ -35,6 +71,7 @@ public struct CourseManifest: Codable, Equatable, Sendable {
         self.themeIndexPath = themeIndexPath
         self.audioIndexPath = audioIndexPath
         self.verbIndexPath = verbIndexPath
+        self.sizes = sizes
     }
 }
 

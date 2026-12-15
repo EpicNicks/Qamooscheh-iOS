@@ -9,6 +9,7 @@ public struct UpdateBannerView: View {
     private let offer: ContentUpdateOffer
     private let state: ContentUpdateState
     private let dialog: RollForwardDialogState?
+    private let downloadSize: String?
     private let palette: AppPalette?
     private let onUpdate: () -> Void
     private let onConfirm: () -> Void
@@ -21,6 +22,7 @@ public struct UpdateBannerView: View {
         offer: ContentUpdateOffer,
         state: ContentUpdateState = .idle,
         dialog: RollForwardDialogState? = nil,
+        downloadSize: String? = nil,
         palette: AppPalette? = nil,
         onUpdate: @escaping () -> Void = {},
         onConfirm: @escaping () -> Void = {},
@@ -30,6 +32,7 @@ public struct UpdateBannerView: View {
         self.offer = offer
         self.state = state
         self.dialog = dialog
+        self.downloadSize = downloadSize
         self.palette = palette
         self.onUpdate = onUpdate
         self.onConfirm = onConfirm
@@ -149,6 +152,7 @@ public struct UpdateBannerView: View {
                 lines.append("After updating: \(c.afterLabel)")
             }
             if let warning = c.clampedWarning { lines.append(warning) }
+            if let size = downloadSize { lines.append(size) }
             return lines.joined(separator: "\n")
         }
     }
@@ -168,6 +172,8 @@ public final class UpdateBannerModel: ObservableObject {
     @Published public private(set) var state: ContentUpdateState = .idle
     @Published public private(set) var dismissed = false
     @Published public private(set) var dialog: RollForwardDialogState?
+    /// The update's download size line for the confirm step ("Download size: 31.2 MB"); nil without a figure.
+    @Published public private(set) var downloadSize: String?
 
     public init(offer: ContentUpdateOffer? = nil) {
         self.offer = offer
@@ -175,7 +181,13 @@ public final class UpdateBannerModel: ObservableObject {
 
     /// Call when a fresh bootstrap arrives.
     public func setOffer(_ offer: ContentUpdateOffer?) {
+        if offer?.version != self.offer?.version { downloadSize = nil }
         self.offer = offer
+    }
+
+    /// The size the confirm step shows (course-download-consent: an update downloads only once agreed, shown its size).
+    public func setDownloadSize(_ line: String?) {
+        downloadSize = line
     }
 
     public var isVisible: Bool { offer != nil && !dismissed }

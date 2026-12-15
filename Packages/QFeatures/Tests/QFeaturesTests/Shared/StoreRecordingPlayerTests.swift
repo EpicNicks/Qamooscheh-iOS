@@ -21,6 +21,33 @@ final class StoreRecordingPlayerTests: XCTestCase {
         XCTAssertEqual(ends, [.failed])
     }
 
+    @MainActor
+    func testATakeNotOnTheDeviceIsFetchedThenFailsWhenItWontDecode() async throws {
+        var fetched: [String] = []
+        let lock = NSLock()
+        let player = StoreRecordingPlayer(read: { _ in nil }, fetch: { key in
+            lock.lock(); fetched.append(key); lock.unlock()
+            return Data([1, 2, 3])
+        })
+        var ends: [PlayEnd] = []
+        player.play(keys: ["a"], rate: 1) { ends.append($0) }
+        XCTAssertEqual(ends, [], "waits for the fetch")
+        for _ in 0..<200 where ends.isEmpty { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(ends, [.failed])
+        XCTAssertEqual(fetched, ["a"])
+    }
+
+    func testStopWhileFetchingCutsOff() {
+        let player = StoreRecordingPlayer(read: { _ in nil }, fetch: { _ in
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            return nil
+        })
+        var ends: [PlayEnd] = []
+        player.play(keys: ["a"], rate: 1) { ends.append($0) }
+        player.stop()
+        XCTAssertEqual(ends, [.cutOff])
+    }
+
     func testNoKeysFails() {
         let player = StoreRecordingPlayer(read: { _ in nil })
         var ends: [PlayEnd] = []

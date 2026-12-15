@@ -4,12 +4,82 @@ import QDomain
 import QNetwork
 import QData
 
-/// Reads the pinned course from the downloaded store (the keys CourseDownloader wrote).
+/// Reads the pinned course from the downloaded store (the keys CourseDownloader wrote). Reads are synchronous; with a
+/// store that can reach the CDN (`RemoteContentStore`), the `prefetch` calls first bring in what isn't downloaded, so
+/// a course downloaded in part reads whole when online.
 public struct CourseContentReader: Sendable {
     private let store: ContentFileStore
 
     public init(store: ContentFileStore) {
         self.store = store
+    }
+
+    /// Whether files missing from the device can be fetched (a remote-backed store). Without one, a missing skill file
+    /// keeps its old meaning (a standard lesson titled by its key) instead of an unreachable unit.
+    public var canReachCdn: Bool { store is ContentPrefetching }
+
+    private func prefetch(_ keys: [String]) async {
+        guard let prefetcher = store as? ContentPrefetching, !keys.isEmpty else { return }
+        await prefetcher.prefetch(keys)
+    }
+
+    /// The skill files of `unitKeys` (every unit when nil) that aren't on the device, fetched for the reads that follow.
+    public func prefetchSkills(_ course: CourseRef, unitKeys: [String]? = nil) async {
+        guard canReachCdn, let manifest = try? manifest(course) else { return }
+        var keys: [String] = []
+        for ref in manifest.units where unitKeys?.contains(ref.id) ?? true {
+            guard let unit = try? unitArtifact(course, path: ref.path) else { continue }
+            keys += unit.positions.flatMap { $0.skills.compactMap { Self.key(course: course, path: $0.path) } }
+        }
+        await prefetch(keys)
+    }
+
+    /// One skill's file, fetched if it isn't on the device.
+    public func prefetchSkill(_ course: CourseRef, unitKey: String, skillKey: String) async {
+        await prefetchSkills(course, skills: [SkillRef(unitKey: unitKey, skillKey: skillKey)])
+    }
+
+    /// These skills' files (a ref with no unit is looked for on every unit), fetched if they aren't on the device.
+    public func prefetchSkills(_ course: CourseRef, skills: [SkillRef]) async {
+        guard canReachCdn, !skills.isEmpty, let manifest = try? manifest(course) else { return }
+        var keys: [String] = []
+        for ref in manifest.units {
+            guard let unit = try? unitArtifact(course, path: ref.path) else { continue }
+            for skillRef in unit.positions.flatMap({ $0.skills }) {
+                let wanted = skills.contains { $0.skillKey == skillRef.id && ($0.unitKey == nil || $0.unitKey == unit.id) }
+                if wanted, let key = Self.key(course: course, path: skillRef.path) { keys.append(key) }
+            }
+        }
+        await prefetch(keys)
+    }
+
+    /// The theme lessons under `lessons/` that aren't on the device.
+    public func prefetchThemeLessons(_ course: CourseRef) async {
+        guard canReachCdn, let manifest = try? manifest(course), let path = manifest.themeIndexPath,
+              let index = try? decode(ThemeIndexArtifact.self, course: course, path: path) else { return }
+        await prefetch(index.themes.flatMap { $0.lessons.compactMap { Self.key(course: course, path: $0.path) } })
+    }
+
+    /// A file by its path under the version root, fetched if it isn't on the device.
+    public func prefetchPath(_ course: CourseRef, path: String) async {
+        guard let key = Self.key(course: course, path: path) else { return }
+        await prefetch([key])
+    }
+
+    /// Whether a file under the version root is readable now (on the device, or fetched this session).
+    public func hasFile(_ course: CourseRef, path: String) -> Bool {
+        guard let key = Self.key(course: course, path: path) else { return false }
+        return store.exists(key)
+    }
+
+    /// The unit `skillKey` sits on in `course`, from the unit files alone (they are always on the device); nil if none.
+    public func unitKey(_ course: CourseRef, containing skillKey: String) throws -> String? {
+        guard let manifest = try manifest(course) else { return nil }
+        for ref in manifest.units {
+            guard let unit = try unitArtifact(course, path: ref.path) else { continue }
+            if unit.positions.contains(where: { $0.skills.contains(where: { $0.id == skillKey }) }) { return unit.id }
+        }
+        return nil
     }
 
     /// The store key for a path relative to the version root; ".." resolves within the version tree only.

@@ -52,17 +52,22 @@ public struct PathUnitInput: Equatable, Sendable {
     public var title: String
     public var standardPositions: [PathPositionInput]
     public var otherSkills: [PathSkillInput]
+    /// The unit's lessons are neither on the device nor reachable (offline outside the downloaded window): the path
+    /// shows only its header and asks the learner to go online. Its positions are empty.
+    public var unavailableOffline: Bool
 
     public init(
         unitKey: String,
         title: String,
         standardPositions: [PathPositionInput],
-        otherSkills: [PathSkillInput]
+        otherSkills: [PathSkillInput],
+        unavailableOffline: Bool = false
     ) {
         self.unitKey = unitKey
         self.title = title
         self.standardPositions = standardPositions
         self.otherSkills = otherSkills
+        self.unavailableOffline = unavailableOffline
     }
 }
 
@@ -128,13 +133,16 @@ public struct PathUnit: Equatable, Sendable {
     public var otherSkills: [PathSkill]
     /// 1-based position of the unit in the course.
     public var number: Int
+    /// See `PathUnitInput.unavailableOffline`.
+    public var unavailableOffline: Bool
 
-    public init(unitKey: String, title: String, standardPositions: [PathPosition], otherSkills: [PathSkill], number: Int = 0) {
+    public init(unitKey: String, title: String, standardPositions: [PathPosition], otherSkills: [PathSkill], number: Int = 0, unavailableOffline: Bool = false) {
         self.unitKey = unitKey
         self.title = title
         self.standardPositions = standardPositions
         self.otherSkills = otherSkills
         self.number = number
+        self.unavailableOffline = unavailableOffline
     }
 
     /// How a unit is named as a heading (unit-heading-format): "3: At the Market".
@@ -260,7 +268,8 @@ public func computePathProgress(
             title: unit.title,
             standardPositions: standardPositions,
             otherSkills: otherSkills,
-            number: unitIndex + 1
+            number: unitIndex + 1,
+            unavailableOffline: unit.unavailableOffline
         ))
     }
     return result

@@ -24,6 +24,7 @@ public struct LiveClozeSentenceSource: ClozeSentenceSource {
     public func exercises(_ refs: [StarredPracticeExercise], courseVersion: Int) async throws -> [String: ExerciseArtifact] {
         guard let found = try await course() else { throw LessonLoadError.noCourse }
         if found.version != courseVersion { throw LessonLoadError.courseVersionMismatch }
+        await reader.prefetchSkills(found, skills: refs.map { SkillRef(unitKey: $0.unitKey, skillKey: $0.skillKey) })
         var skills: [String: [ExerciseArtifact]] = [:]
         var result: [String: ExerciseArtifact] = [:]
         for ref in refs {
