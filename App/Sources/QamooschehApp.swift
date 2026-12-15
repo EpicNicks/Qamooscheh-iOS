@@ -1,10 +1,16 @@
 import SwiftUI
 import QDesign
 import QFeatures
+import QData
 import GoogleSignIn
 
 @main
 struct QamooschehApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+
+    // w3 (reconcile with w2's app-scoped coordinator on merge; keep one): course downloads on the background session.
+    private let courseDownloads: CourseDownloadCoordinator
+
     private let auth: AuthEnvironment
 
     private let onboarding: OnboardingEnvironment
@@ -21,6 +27,10 @@ struct QamooschehApp: App {
 
     init() {
         ScriptFonts.registerBundledFonts()
+        // w3 (reconcile with w2 on merge): a job kept from an earlier launch resumes, reattaching to its transfers.
+        let courseDownloads = CourseDownloadCoordinator.background()
+        courseDownloads.resumeIfNeeded()
+        self.courseDownloads = courseDownloads
         let baseURL = URL(string: "https://api.parsling.com")!
         let clientHeader = "ios/0.1.0"
         let google = LiveGoogleSignInProvider.fromInfoPlist()
