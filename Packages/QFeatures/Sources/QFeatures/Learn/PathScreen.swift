@@ -615,7 +615,6 @@ public struct PathScreen: View {
 
     public var body: some View {
         content
-            .environment(\.journeyReveal, revealModel.visible(for: model.transition))
             .modifier(JourneyPlayback(
                 model: model, reveal: revealModel, animator: journeyAnimator ?? RoadJourneyAnimator(model: revealModel)))
     }
