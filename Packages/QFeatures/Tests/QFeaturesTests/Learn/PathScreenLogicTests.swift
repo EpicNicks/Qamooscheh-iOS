@@ -246,7 +246,7 @@ final class PathScreenLogicTests: XCTestCase {
         XCTAssertFalse(stowReminderPresented(isShown: true, flowOpen: true, phase: .ready, hasGroups: true))
         // Only once the path it lists is drawn.
         XCTAssertFalse(stowReminderPresented(isShown: true, flowOpen: false, phase: .loading, hasGroups: true))
-        XCTAssertFalse(stowReminderPresented(isShown: true, flowOpen: false, phase: .downloading(.waiting), hasGroups: true))
+        XCTAssertFalse(stowReminderPresented(isShown: true, flowOpen: false, phase: .downloading(.waiting(offline: false)), hasGroups: true))
         XCTAssertFalse(stowReminderPresented(isShown: true, flowOpen: false, phase: .failed, hasGroups: true))
         // Nothing to list.
         XCTAssertFalse(stowReminderPresented(isShown: true, flowOpen: false, phase: .ready, hasGroups: false))

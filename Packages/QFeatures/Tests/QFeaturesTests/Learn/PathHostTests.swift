@@ -103,10 +103,10 @@ private final class CountingRunner: CourseDownloadRunning, @unchecked Sendable {
 @MainActor
 final class PathHostTests: XCTestCase {
     private func makeHost(
-        _ services: PathServices, downloads: CourseDownloadCoordinator? = nil, shell: SignedInShell = SignedInShell(app: nil)
+        _ services: PathServices, downloads: CourseDownloadCoordinator? = nil, shell: SignedInShell? = nil
     ) -> PathHostModel {
         PathHostModel(
-            shell: shell, services: services, downloads: downloads,
+            shell: shell ?? SignedInShell(app: nil), services: services, downloads: downloads,
             reminderPrefs: UserDefaultsStowReminderPrefs(defaults: UserDefaults(suiteName: "PathHostTests") ?? .standard))
     }
 
