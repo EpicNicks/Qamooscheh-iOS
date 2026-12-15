@@ -13,6 +13,8 @@ packages:
     path: Packages/QDesign
   QFeatures:
     path: Packages/QFeatures
+  QActivity:
+    path: Packages/QActivity
   SnapshotTesting:
     url: https://github.com/pointfreeco/swift-snapshot-testing
     exactVersion: 1.17.6
@@ -26,9 +28,14 @@ targets:
     sources:
       - App/Sources
       - App/Resources
+      # The Live Activity's Cancel runs in the app, so the app carries the intent too.
+      - Extensions/DownloadActivity/Sources/CancelCourseDownloadIntent.swift
     dependencies:
       - package: QDesign
       - package: QFeatures
+      - package: QActivity
+      - target: QamooschehDownloads
+        embed: true
       - package: GoogleSignIn
         product: GoogleSignIn
     settings:
@@ -60,6 +67,30 @@ targets:
           PRODUCT_BUNDLE_IDENTIFIER: com.parsling.ios
           GOOGLE_CLIENT_ID: 126971639564-8juvj0229jncnflm13p9cssc0n26ot6j.apps.googleusercontent.com
           GOOGLE_REVERSED_CLIENT_ID: com.googleusercontent.apps.126971639564-8juvj0229jncnflm13p9cssc0n26ot6j
+  # The course download Live Activity (Lock Screen and Dynamic Island), embedded in the app.
+  QamooschehDownloads:
+    type: app-extension
+    platform: iOS
+    sources:
+      - Extensions/DownloadActivity/Sources
+    dependencies:
+      - package: QActivity
+      - sdk: WidgetKit.framework
+      - sdk: SwiftUI.framework
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: "YES"
+        INFOPLIST_FILE: Extensions/DownloadActivity/Info.plist
+        INFOPLIST_KEY_CFBundleDisplayName: ParsLing
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        TARGETED_DEVICE_FAMILY: "1"
+        SKIP_INSTALL: "YES"
+      configs:
+        Debug:
+          PRODUCT_BUNDLE_IDENTIFIER: com.parsling.ios.dev.downloads
+        Release:
+          PRODUCT_BUNDLE_IDENTIFIER: com.parsling.ios.downloads
   QamooschehTests:
     type: bundle.unit-test
     platform: iOS
