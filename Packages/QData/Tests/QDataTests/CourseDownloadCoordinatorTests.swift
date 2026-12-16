@@ -400,7 +400,7 @@ final class CourseDownloadCoordinatorTests: XCTestCase {
     }
 
     @MainActor
-    func testANewerVersionStopsTheReplacedVersionsTransfers() async {
+    func testANewerVersionLeavesTheTransfersForTheNewRunToPickUp() async {
         let gate = CoordinatorGate()
         let runner = FakeRunner([blocks(gate), blocks(gate)])
         let downloads = coordinator(runner)
@@ -411,8 +411,8 @@ final class CourseDownloadCoordinatorTests: XCTestCase {
         XCTAssertEqual(runner.cancelledTransfers.value, [])
         let newer = CourseRef(code: "fa", version: 4, manifestSha256: String(repeating: "1", count: 64))
         downloads.enqueue(newer, kind: .update, currentUnitKey: nil)
-        XCTAssertEqual(runner.cancelledTransfers.value, ["fa"])
         await waitUntil { runner.calls == 2 }
+        XCTAssertEqual(runner.cancelledTransfers.value, [])
         XCTAssertEqual(runner.jobs.last?.course, newer)
     }
 

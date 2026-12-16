@@ -301,12 +301,9 @@ public final class CourseDownloadCoordinator: ObservableObject {
     // MARK: Running
 
     private func start(_ job: CourseDownloadJob) {
-        if let old = runs.removeValue(forKey: job.courseCode) {
-            old.task?.cancel()
-            // A replaced version's transfers on the background session stop too, before the new run starts its own.
-            // The same version's carry on: the new run waits for them instead of fetching them again.
-            if old.job.course != job.course { runner.cancelTransfers(courseCode: job.courseCode) }
-        }
+        // A replaced run's transfers on the background session carry on: most of them (the recordings) the new version
+        // needs too, and the new run waits for them instead of fetching them again from zero. Only Cancel stops them.
+        if let old = runs.removeValue(forKey: job.courseCode) { old.task?.cancel() }
         jobs.save(job)
         let run = Run(job: job)
         runs[job.courseCode] = run
