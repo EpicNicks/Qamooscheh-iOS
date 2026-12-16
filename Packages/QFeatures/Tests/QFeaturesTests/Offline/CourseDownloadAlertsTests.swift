@@ -95,6 +95,19 @@ final class CourseDownloadAlertsTests: XCTestCase {
         }
     }
 
+    func testAnUpdateSaysItIsTheUpdate() async {
+        let gate = AlertGate()
+        let center = AlertCenter(.granted)
+        let (downloads, alerts) = make(AlertRunner([gated(gate)]), center: center)
+        downloads.enqueue(course, kind: .update, currentUnitKey: nil)
+        await waitUntil { downloads.state(of: course)?.isDownloading == true }
+        active = false
+        gate.open()
+        await waitUntil { downloads.state(of: course) == .complete }
+        await alerts.idle()
+        XCTAssertEqual(center.posted, ["course-download.fa|Your course update is downloaded."])
+    }
+
     func testPostsWhenADownloadCompletesInTheBackground() async {
         let gate = AlertGate()
         let center = AlertCenter(.granted)

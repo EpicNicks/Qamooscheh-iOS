@@ -10,12 +10,15 @@ import UIKit
 /// A course download's ending, as a local notification says it (owner-approved addition; Android has none).
 public enum CourseDownloadAlert: Equatable, Sendable {
     case complete
+    /// A newer version of a course already on the device finished downloading.
+    case updated
     case failed
 
-    /// The notification's line. `complete` is proposed copy; `failed` is the banner's wording.
+    /// The notification's line. `complete` and `updated` are owner-approved copy; `failed` is the banner's wording.
     public var body: String {
         switch self {
         case .complete: return "Your course is downloaded."
+        case .updated: return "Your course update is downloaded."
         case .failed: return CourseDownloadState.failed.label
         }
     }
@@ -64,7 +67,7 @@ public final class CourseDownloadAlerts {
             let wasRunning = before.map(Self.isRunning) ?? false
             switch status.state {
             case .complete where wasRunning && !active:
-                alerts.append((code, .complete))
+                alerts.append((code, status.kind == .update ? .updated : .complete))
             case .failed where wasRunning && !active:
                 alerts.append((code, .failed))
             case .queued, .downloading:
