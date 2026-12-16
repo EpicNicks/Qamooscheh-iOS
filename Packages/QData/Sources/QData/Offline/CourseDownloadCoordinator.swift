@@ -280,7 +280,11 @@ public final class CourseDownloadCoordinator: ObservableObject {
     /// A download that finished, yet the version still can't be opened on the device: it is shown as failed and kept,
     /// so Try again (or the next launch) starts it over. An update nobody agreed to keeps to Wi-Fi (`unmeteredOnly`).
     public func markFailed(_ course: CourseRef, kind: CourseDownloadKind, currentUnitKey: String?, unmeteredOnly: Bool = false) {
-        if let run = runs.removeValue(forKey: course.code) { run.task?.cancel() }
+        if let run = runs.removeValue(forKey: course.code) {
+            run.task?.cancel()
+            // Its transfers on the background session stop too; Try again (or the next launch) fetches what is missing.
+            runner.cancelTransfers(courseCode: course.code)
+        }
         let plan = CourseDownloadPlan(choice: choices.choice(courseCode: course.code), currentUnitKey: currentUnitKey)
         let job = CourseDownloadJob(course: course, plan: plan, kind: kind, unmeteredOnly: unmeteredOnly)
         jobs.save(job)
@@ -297,7 +301,12 @@ public final class CourseDownloadCoordinator: ObservableObject {
     // MARK: Running
 
     private func start(_ job: CourseDownloadJob) {
-        if let old = runs.removeValue(forKey: job.courseCode) { old.task?.cancel() }
+        if let old = runs.removeValue(forKey: job.courseCode) {
+            old.task?.cancel()
+            // A replaced version's transfers on the background session stop too, before the new run starts its own.
+            // The same version's carry on: the new run waits for them instead of fetching them again.
+            if old.job.course != job.course { runner.cancelTransfers(courseCode: job.courseCode) }
+        }
         jobs.save(job)
         let run = Run(job: job)
         runs[job.courseCode] = run

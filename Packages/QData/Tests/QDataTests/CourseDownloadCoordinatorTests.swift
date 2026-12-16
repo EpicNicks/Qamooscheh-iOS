@@ -400,6 +400,35 @@ final class CourseDownloadCoordinatorTests: XCTestCase {
     }
 
     @MainActor
+    func testANewerVersionStopsTheReplacedVersionsTransfers() async {
+        let gate = CoordinatorGate()
+        let runner = FakeRunner([blocks(gate), blocks(gate)])
+        let downloads = coordinator(runner)
+        downloads.enqueue(course, kind: .first, currentUnitKey: nil)
+        await waitUntil { runner.calls == 1 }
+        // The same version asked for again carries on without touching its transfers.
+        downloads.enqueue(course, kind: .first, currentUnitKey: nil)
+        XCTAssertEqual(runner.cancelledTransfers.value, [])
+        let newer = CourseRef(code: "fa", version: 4, manifestSha256: String(repeating: "1", count: 64))
+        downloads.enqueue(newer, kind: .update, currentUnitKey: nil)
+        XCTAssertEqual(runner.cancelledTransfers.value, ["fa"])
+        await waitUntil { runner.calls == 2 }
+        XCTAssertEqual(runner.jobs.last?.course, newer)
+    }
+
+    @MainActor
+    func testMarkFailedStopsTheDroppedRunsTransfers() async {
+        let gate = CoordinatorGate()
+        let runner = FakeRunner([blocks(gate)])
+        let downloads = coordinator(runner)
+        downloads.enqueue(course, kind: .first, currentUnitKey: nil)
+        await waitUntil { runner.calls == 1 }
+        downloads.markFailed(course, kind: .first, currentUnitKey: nil)
+        XCTAssertEqual(runner.cancelledTransfers.value, ["fa"])
+        XCTAssertEqual(downloads.state(of: course), .failed)
+    }
+
+    @MainActor
     func testARunThatLosesItsConnectionShowsWaitingOfflineUntilItIsBack() async {
         let gate = CoordinatorGate()
         let runner = FakeRunner([{ _, onProgress in
