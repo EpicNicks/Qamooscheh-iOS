@@ -32,7 +32,10 @@ let package = Package(
         .target(
             name: "QamooschehDownloads",
             dependencies: ["QActivity"],
-            path: "Extensions/DownloadActivity/Sources"
+            path: "Extensions/DownloadActivity/Sources",
+            // xtool links the extension with the entry point _NSExtensionMain, which nothing in this target is reached
+            // from, so dead stripping drops the widget. Exporting the @main entry keeps it (and what it uses).
+            linkerSettings: [.unsafeFlags(["-Xlinker", "-exported_symbol", "-Xlinker", "_main"])]
         ),
     ]
 )
