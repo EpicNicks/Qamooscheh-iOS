@@ -14,6 +14,12 @@ public enum NetworkKind: String, Equatable, Sendable {
     case unknown
 }
 
+public extension Notification.Name {
+    /// Posted (on no particular queue) when `SystemNetworkCost` sees the connection's kind change; the app's course
+    /// downloads start the jobs waiting for a connection on it.
+    static let networkKindChanged = Notification.Name("qamooscheh.networkKindChanged")
+}
+
 public protocol NetworkCostReading: Sendable {
     func current() -> NetworkKind
 }
@@ -43,8 +49,10 @@ public final class SystemNetworkCost: NetworkCostReading, @unchecked Sendable {
             let next = SystemNetworkCost.kind(of: path)
             guard let self = self else { return }
             self.lock.lock()
+            let changed = self.kind != next
             self.kind = next
             self.lock.unlock()
+            if changed { NotificationCenter.default.post(name: .networkKindChanged, object: self) }
         }
         monitor.start(queue: DispatchQueue(label: "qamooscheh.network-cost"))
     }

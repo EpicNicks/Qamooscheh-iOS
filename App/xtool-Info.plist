@@ -3,6 +3,8 @@
 <!-- xtool merges this into the generated Info.plist. Keep in step with the INFOPLIST_KEY_* settings in project.yml and App/Info.plist (dev build values). -->
 <plist version="1.0">
 <dict>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
 	<key>CFBundleDisplayName</key>
 	<string>ParsLing Dev</string>
 	<key>CFBundleShortVersionString</key>

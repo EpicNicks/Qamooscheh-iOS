@@ -1,10 +1,13 @@
 import SwiftUI
 import QDesign
 import QFeatures
+import QData
 import GoogleSignIn
 
 @main
 struct QamooschehApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+
     private let auth: AuthEnvironment
 
     private let onboarding: OnboardingEnvironment
@@ -12,6 +15,10 @@ struct QamooschehApp: App {
     private let lessons: LessonEnvironment
 
     private let appEnvironment: AppEnvironment
+
+    /// The app's one course download coordinator: its files on the background session, with the banner, the Live
+    /// Activity and the finished/failed alert on it (`CourseDownloadsWiring`).
+    private let downloads: AppCourseDownloads?
 
     /// Bumped on sign-out or an expired session; recreates the gates so they read the cleared session and show login.
     @State private var sessionEpoch = 0
@@ -28,8 +35,10 @@ struct QamooschehApp: App {
         // One offline queue and flusher for lessons and the Stow flow, so a queued result is never sent twice.
         let sharedQueue = SharedOfflineQueue.live(baseURL: baseURL, clientHeader: clientHeader, store: auth.store)
         let appEnvironment = AppEnvironment.live(
-            baseURL: baseURL, clientHeader: clientHeader, sessions: auth.store, flushQueue: sharedQueue.flush)
+            baseURL: baseURL, clientHeader: clientHeader, sessions: auth.store, flushQueue: sharedQueue.flush,
+            storeFiles: BackgroundContentDownloads.shared)
         self.appEnvironment = appEnvironment
+        self.downloads = CourseDownloadsWiring.make(path: appEnvironment.path)
         // The loader plans every route (cursor lessons, practice, checkpoints, stories, remixes) on the course version on disk,
         // and reads and saves the lesson's server prefs through the course's PrefsSync. The grader is the placeholder (nothing
         // graded on device) until M1 picks the runtime. Submit goes through the real offline queue.
@@ -69,7 +78,7 @@ struct QamooschehApp: App {
             AuthGate(environment: auth) {
                 OnboardingGate(environment: onboarding) {
                     RootTabView(
-                        lessons: lessons, app: appEnvironment, onboarding: onboarding.service,
+                        lessons: lessons, app: appEnvironment, onboarding: onboarding.service, downloads: downloads,
                         onSignedOut: { sessionEpoch += 1 })
                 }
             }

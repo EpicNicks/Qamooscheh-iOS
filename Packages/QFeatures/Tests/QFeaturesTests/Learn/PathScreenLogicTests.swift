@@ -28,11 +28,11 @@ final class PathScreenLogicTests: XCTestCase {
         XCTAssertEqual(pathScreenPhase(status: .noCourse, download: nil), .loading)
         XCTAssertEqual(pathScreenPhase(status: .loading, download: nil), .loading)
         // No course means nothing to download, whatever a stale download says.
-        XCTAssertEqual(pathScreenPhase(status: .noCourse, download: .waiting), .loading)
+        XCTAssertEqual(pathScreenPhase(status: .noCourse, download: .waiting(offline: true)), .loading)
     }
 
     func testUnfinishedDownloadComesBeforeTheReadResult() {
-        XCTAssertEqual(pathScreenPhase(status: .loading, download: .waiting), .downloading(.waiting))
+        XCTAssertEqual(pathScreenPhase(status: .loading, download: .waiting(offline: true)), .downloading(.waiting(offline: true)))
         XCTAssertEqual(pathScreenPhase(status: .failed("x"), download: .failed), .downloading(.failed))
         XCTAssertEqual(pathScreenPhase(status: .ready, download: .downloading(done: 1, total: 4)), .downloading(.downloading(done: 1, total: 4)))
     }
@@ -42,15 +42,24 @@ final class PathScreenLogicTests: XCTestCase {
         XCTAssertEqual(pathScreenPhase(status: .failed("boom"), download: nil), .failed)
     }
 
-    func testDownloadMessages() {
-        XCTAssertEqual(PathScreenCopy.message(for: .waiting), "Waiting for a connection to download your course\u{2026}")
-        XCTAssertEqual(PathScreenCopy.message(for: .downloading(done: 3, total: 40)), "Downloading your course\u{2026} 3 of 40")
-        XCTAssertEqual(PathScreenCopy.message(for: .downloading(done: 0, total: 0)), "Downloading your course\u{2026}")
-        XCTAssertEqual(PathScreenCopy.message(for: .failed), "Couldn't download this course.")
+    // MARK: First download status (the count and the bar are the tabs' banner's)
+
+    func testTheDownloadStatusLeavesTheCountToTheBanner() {
+        XCTAssertEqual(PathDownloadStatus(.downloading(done: 3, total: 40)), PathDownloadStatus(text: "Downloading your course\u{2026}"))
+        XCTAssertEqual(PathDownloadStatus(.queued), PathDownloadStatus(text: "Downloading your course\u{2026}"))
     }
 
-    func testDownloaderProgressBecomesAPhase() {
-        XCTAssertEqual(CourseDownloadPhase(DownloadProgress(done: 5, discovered: 9)), .downloading(done: 5, total: 9))
+    func testTheDownloadStatusButtonsMatchAndroid() {
+        XCTAssertEqual(
+            PathDownloadStatus(.failed),
+            PathDownloadStatus(text: "Couldn't download this course.", isError: true, action: .tryAgain))
+        XCTAssertEqual(
+            PathDownloadStatus(.waiting(offline: true)),
+            PathDownloadStatus(text: "Waiting for a connection to download your course\u{2026}", action: .tryNow))
+        XCTAssertEqual(PathDownloadStatus(.cancelled), PathDownloadStatus(text: "Download cancelled.", action: .downloadNow))
+        XCTAssertEqual(PathDownloadAction.tryAgain.label, "Try again")
+        XCTAssertEqual(PathDownloadAction.tryNow.label, "Try now")
+        XCTAssertEqual(PathDownloadAction.downloadNow.label, "Download now")
     }
 
     // MARK: Primary action
@@ -237,7 +246,7 @@ final class PathScreenLogicTests: XCTestCase {
         XCTAssertFalse(stowReminderPresented(isShown: true, flowOpen: true, phase: .ready, hasGroups: true))
         // Only once the path it lists is drawn.
         XCTAssertFalse(stowReminderPresented(isShown: true, flowOpen: false, phase: .loading, hasGroups: true))
-        XCTAssertFalse(stowReminderPresented(isShown: true, flowOpen: false, phase: .downloading(.waiting), hasGroups: true))
+        XCTAssertFalse(stowReminderPresented(isShown: true, flowOpen: false, phase: .downloading(.waiting(offline: false)), hasGroups: true))
         XCTAssertFalse(stowReminderPresented(isShown: true, flowOpen: false, phase: .failed, hasGroups: true))
         // Nothing to list.
         XCTAssertFalse(stowReminderPresented(isShown: true, flowOpen: false, phase: .ready, hasGroups: false))

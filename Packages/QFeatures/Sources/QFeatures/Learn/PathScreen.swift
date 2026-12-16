@@ -38,13 +38,13 @@ private func pathRoadRowId(_ unitKey: String) -> String {
 /// Plain values and closures; `PathScreen` wires it to the models.
 public struct PathScreenView: View {
     private let state: PathState
-    private let download: CourseDownloadPhase?
+    private let download: CourseDownloadState?
     private let themeIndex: ThemeIndexArtifact?
     private let header: PathHeaderInfo
     private let banner: AnyView?
     private let navigator: PathNavigator
     private let palette: AppPalette?
-    private let onRetryDownload: () -> Void
+    private let onDownloadAction: (PathDownloadAction) -> Void
     private let onPickCourse: () -> Void
     private let onTogglePopover: (String) -> Void
     private let onClosePopover: () -> Void
@@ -55,13 +55,13 @@ public struct PathScreenView: View {
 
     public init(
         state: PathState,
-        download: CourseDownloadPhase? = nil,
+        download: CourseDownloadState? = nil,
         themeIndex: ThemeIndexArtifact? = nil,
         header: PathHeaderInfo,
         banner: AnyView? = nil,
         navigator: PathNavigator = NoopPathNavigator(),
         palette: AppPalette? = nil,
-        onRetryDownload: @escaping () -> Void = {},
+        onDownloadAction: @escaping (PathDownloadAction) -> Void = { _ in },
         onPickCourse: @escaping () -> Void = {},
         onTogglePopover: @escaping (String) -> Void = { _ in },
         onClosePopover: @escaping () -> Void = {},
@@ -75,7 +75,7 @@ public struct PathScreenView: View {
         self.banner = banner
         self.navigator = navigator
         self.palette = palette
-        self.onRetryDownload = onRetryDownload
+        self.onDownloadAction = onDownloadAction
         self.onPickCourse = onPickCourse
         self.onTogglePopover = onTogglePopover
         self.onClosePopover = onClosePopover
@@ -108,32 +108,48 @@ public struct PathScreenView: View {
                     onStow: onStow
                 )
             default:
-                PathStatusView(phase: phase, palette: p, onRetry: onRetryDownload)
+                PathStatusView(phase: phase, palette: p, onAction: onDownloadAction)
             }
         }
     }
 }
 
-/// Loading, downloading (waiting, n of total, failed with Try again) and the read failure.
+/// Loading, a first download in plain words with its button (its progress is the tabs' banner's), and the read
+/// failure.
 private struct PathStatusView: View {
     let phase: PathScreenPhase
     let palette: AppPalette
-    let onRetry: () -> Void
+    let onAction: (PathDownloadAction) -> Void
 
     var body: some View {
         switch phase {
         case .loading:
             spinner(PathScreenCopy.loading)
         case let .downloading(download):
-            if download == .failed {
+            let status = PathDownloadStatus(download)
+            if status.isError {
                 VStack(spacing: Spacing.standard.s3) {
-                    errorText(PathScreenCopy.message(for: download))
-                    PathPopupButton(text: PathScreenCopy.tryAgain, kind: .primary, palette: palette, action: onRetry)
+                    errorText(status.text)
+                    actionButton(status.action)
                 }
                 .padding(Spacing.standard.s3)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            } else if status.action != nil {
+                VStack(spacing: Spacing.standard.s3) {
+                    VStack(spacing: Spacing.standard.s3) {
+                        ProgressView()
+                        Text(status.text)
+                            .font(.system(size: 16))
+                            .foregroundColor(Color(argb: palette.textMuted))
+                            .multilineTextAlignment(.center)
+                    }
+                    .accessibilityElement(children: .combine)
+                    actionButton(status.action)
+                }
+                .padding(Spacing.standard.s3)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                spinner(PathScreenCopy.message(for: download))
+                spinner(status.text)
             }
         case .failed:
             errorText(PathScreenCopy.readFailed)
@@ -155,6 +171,13 @@ private struct PathStatusView: View {
         .padding(Spacing.standard.s3)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder
+    private func actionButton(_ action: PathDownloadAction?) -> some View {
+        if let action = action {
+            PathPopupButton(text: action.label, kind: .primary, palette: palette, action: { onAction(action) })
+        }
     }
 
     private func errorText(_ text: String) -> some View {
@@ -569,14 +592,14 @@ private struct PathStowPresentation: ViewModifier {
 /// The Learn tab: `PathScreenView` driven by the path model, with the update banner and the Stow flow.
 public struct PathScreen: View {
     @ObservedObject private var model: PathModel
-    private let download: CourseDownloadPhase?
+    private let download: CourseDownloadState?
     private let themeIndex: ThemeIndexArtifact?
     private let header: PathHeaderInfo
     private let updateBanner: UpdateBannerModel?
     private let navigator: PathNavigator
     private let stowFlow: StowFlowModel?
     private let stowReminder: StowReminderModel?
-    private let onRetryDownload: () -> Void
+    private let onDownloadAction: (PathDownloadAction) -> Void
     private let onPickCourse: () -> Void
     private let onUpdate: () -> Void
     private let onConfirmUpdate: () -> Void
@@ -586,14 +609,14 @@ public struct PathScreen: View {
     public init(
         model: PathModel,
         journeyAnimator: JourneyAnimator? = nil,
-        download: CourseDownloadPhase? = nil,
+        download: CourseDownloadState? = nil,
         themeIndex: ThemeIndexArtifact? = nil,
         header: PathHeaderInfo,
         updateBanner: UpdateBannerModel? = nil,
         navigator: PathNavigator = NoopPathNavigator(),
         stowFlow: StowFlowModel? = nil,
         stowReminder: StowReminderModel? = nil,
-        onRetryDownload: @escaping () -> Void = {},
+        onDownloadAction: @escaping (PathDownloadAction) -> Void = { _ in },
         onPickCourse: @escaping () -> Void = {},
         onUpdate: @escaping () -> Void = {},
         onConfirmUpdate: @escaping () -> Void = {}
@@ -607,7 +630,7 @@ public struct PathScreen: View {
         self.navigator = navigator
         self.stowFlow = stowFlow
         self.stowReminder = stowReminder
-        self.onRetryDownload = onRetryDownload
+        self.onDownloadAction = onDownloadAction
         self.onPickCourse = onPickCourse
         self.onUpdate = onUpdate
         self.onConfirmUpdate = onConfirmUpdate
@@ -631,7 +654,7 @@ public struct PathScreen: View {
             header: header,
             banner: bannerSlot(),
             navigator: navigator,
-            onRetryDownload: onRetryDownload,
+            onDownloadAction: onDownloadAction,
             onPickCourse: onPickCourse,
             onTogglePopover: { model.togglePopover($0) },
             onClosePopover: { model.closePopover() },

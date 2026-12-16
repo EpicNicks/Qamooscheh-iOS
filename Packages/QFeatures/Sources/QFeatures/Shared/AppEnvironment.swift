@@ -161,7 +161,8 @@ public struct AppEnvironment: @unchecked Sendable {
     public static func live(
         baseURL: URL, clientHeader: String, sessions: SessionStore,
         cdnBaseURL: URL = ContentCdn.defaultBaseURL,
-        flushQueue: (@Sendable (String) async -> Void)? = nil
+        flushQueue: (@Sendable (String) async -> Void)? = nil,
+        storeFiles: StoreFileDownloading? = nil
     ) -> AppEnvironment {
         let client = ApiClient(baseURL: baseURL, clientHeader: clientHeader, store: sessions)
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -178,7 +179,7 @@ public struct AppEnvironment: @unchecked Sendable {
         return live(
             client: client, sessions: sessions, contentStore: store, previewer: previewer, cdnBaseURL: cdnBaseURL,
             reminders: systemReminders(currentUserId: { await sessions.load()?.userId }),
-            flushQueue: flushQueue)
+            flushQueue: flushQueue, storeFiles: storeFiles)
     }
 
     /// Builds the environment on `client`, reading course files and the card mirror from `contentStore`.
@@ -190,7 +191,8 @@ public struct AppEnvironment: @unchecked Sendable {
         previewer: VoicePreviewing? = nil,
         cdnBaseURL: URL = ContentCdn.defaultBaseURL,
         reminders: ReminderService? = nil,
-        flushQueue: (@Sendable (String) async -> Void)? = nil
+        flushQueue: (@Sendable (String) async -> Void)? = nil,
+        storeFiles: StoreFileDownloading? = nil
     ) -> AppEnvironment {
         let auth = AuthApi(client: client, store: sessions)
         let reader = CourseContentReader(store: contentStore)
@@ -287,7 +289,7 @@ public struct AppEnvironment: @unchecked Sendable {
             reminders: reminders,
             path: PathServices.live(
                 client: client, contentStore: contentStore, cdnBaseURL: cdnBaseURL, flushQueue: flushAll,
-                completedStore: completedStore, userId: userId),
+                completedStore: completedStore, userId: userId, storeFiles: storeFiles),
             storyReader: StoryReaderServices.live(
                 reader: reader, course: pinned,
                 preferredVoice: { code in

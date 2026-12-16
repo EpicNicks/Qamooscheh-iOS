@@ -56,6 +56,7 @@ private final class FakeRunner: CourseDownloadRunning, @unchecked Sendable {
     private var steps: [Step]
     private var ran: [CourseDownloadJob] = []
     let downloaded = Box(false)
+    let cancelledTransfers = Box<[String]>([])
 
     init(_ steps: [Step] = []) {
         self.steps = steps
@@ -70,6 +71,10 @@ private final class FakeRunner: CourseDownloadRunning, @unchecked Sendable {
     }
 
     func isDownloaded(_ job: CourseDownloadJob) async -> Bool { downloaded.value }
+
+    func cancelTransfers(courseCode: String) {
+        cancelledTransfers.value.append(courseCode)
+    }
 
     func size(_ job: CourseDownloadJob) async -> DownloadSize? { DownloadSize(bytes: 1_000, approximate: true) }
 
@@ -384,6 +389,72 @@ final class CourseDownloadCoordinatorTests: XCTestCase {
     }
 
     @MainActor
+    func testCancelStopsOnlyThatCoursesTransfers() async {
+        let gate = CoordinatorGate()
+        let runner = FakeRunner([blocks(gate)])
+        let downloads = coordinator(runner)
+        downloads.enqueue(course, kind: .first, currentUnitKey: nil)
+        await waitUntil { runner.calls == 1 }
+        downloads.cancel(course)
+        XCTAssertEqual(runner.cancelledTransfers.value, ["fa"])
+    }
+
+    @MainActor
+    func testANewerVersionLeavesTheTransfersForTheNewRunToPickUp() async {
+        let gate = CoordinatorGate()
+        let runner = FakeRunner([blocks(gate), blocks(gate)])
+        let downloads = coordinator(runner)
+        downloads.enqueue(course, kind: .first, currentUnitKey: nil)
+        await waitUntil { runner.calls == 1 }
+        // The same version asked for again carries on without touching its transfers.
+        downloads.enqueue(course, kind: .first, currentUnitKey: nil)
+        XCTAssertEqual(runner.cancelledTransfers.value, [])
+        let newer = CourseRef(code: "fa", version: 4, manifestSha256: String(repeating: "1", count: 64))
+        downloads.enqueue(newer, kind: .update, currentUnitKey: nil)
+        await waitUntil { runner.calls == 2 }
+        XCTAssertEqual(runner.cancelledTransfers.value, [])
+        XCTAssertEqual(runner.jobs.last?.course, newer)
+    }
+
+    @MainActor
+    func testMarkFailedStopsTheDroppedRunsTransfers() async {
+        let gate = CoordinatorGate()
+        let runner = FakeRunner([blocks(gate)])
+        let downloads = coordinator(runner)
+        downloads.enqueue(course, kind: .first, currentUnitKey: nil)
+        await waitUntil { runner.calls == 1 }
+        downloads.markFailed(course, kind: .first, currentUnitKey: nil)
+        XCTAssertEqual(runner.cancelledTransfers.value, ["fa"])
+        XCTAssertEqual(downloads.state(of: course), .failed)
+    }
+
+    @MainActor
+    func testARunThatLosesItsConnectionShowsWaitingOfflineUntilItIsBack() async {
+        let gate = CoordinatorGate()
+        let runner = FakeRunner([{ _, onProgress in
+            onProgress(DownloadProgress(done: 2, discovered: 5))
+            try await gate.wait()
+        }])
+        let network = Box<NetworkKind>(.unmetered)
+        let downloads = coordinator(runner, network: network)
+        downloads.enqueue(course, kind: .first, currentUnitKey: nil)
+        await waitUntil { downloads.state(of: course) == .downloading(done: 2, total: 5) }
+
+        // A background session waits for the connection instead of failing.
+        network.value = .offline
+        downloads.networkChanged()
+        XCTAssertEqual(downloads.state(of: course), .waiting(offline: true))
+        XCTAssertEqual(runner.calls, 1)
+
+        network.value = .unmetered
+        downloads.networkChanged()
+        XCTAssertEqual(downloads.state(of: course), .downloading(done: 2, total: 5))
+        gate.open()
+        await waitUntil { downloads.state(of: course) == .complete }
+        XCTAssertEqual(runner.calls, 1)
+    }
+
+    @MainActor
     func testTheLearnerCanAskForACancelledDownloadAgain() async {
         let gate = CoordinatorGate()
         let runner = FakeRunner([blocks(gate)])
@@ -437,5 +508,82 @@ final class CourseDownloadCoordinatorTests: XCTestCase {
 
         downloads.enqueue(course, kind: .update, currentUnitKey: nil)
         await waitUntil { downloads.state(of: course) == .complete }
+    }
+
+    @MainActor
+    func testAwaitingApprovalLeavesACancelledDownloadCancelled() async {
+        let gate = CoordinatorGate()
+        let runner = FakeRunner([blocks(gate)])
+        let downloads = coordinator(runner)
+        downloads.enqueue(course, kind: .update, currentUnitKey: nil)
+        await waitUntil { runner.calls == 1 }
+        downloads.cancel(course)
+
+        downloads.awaitApproval(course)
+        XCTAssertEqual(downloads.state(of: course), .cancelled)
+
+        // A kept cancelled job from an earlier launch, with nothing shown yet, shows as cancelled too.
+        let jobs = InMemoryCourseDownloadJobStore([
+            CourseDownloadJob(course: course, plan: CourseDownloadPlan(), kind: .update, cancelled: true)
+        ])
+        let relaunched = coordinator(FakeRunner(), jobs: jobs)
+        relaunched.awaitApproval(course)
+        XCTAssertEqual(relaunched.state(of: course), .cancelled)
+    }
+
+    @MainActor
+    func testAnUpdateAgreedToStartsAKeptCancelledJob() async {
+        let jobs = InMemoryCourseDownloadJobStore([
+            CourseDownloadJob(course: course, plan: CourseDownloadPlan(), kind: .update, unmeteredOnly: true, cancelled: true)
+        ])
+        let runner = FakeRunner()
+        let downloads = coordinator(runner, jobs: jobs, network: Box(.metered))
+        downloads.enqueue(course, kind: .update, currentUnitKey: nil)
+        await settle()
+        XCTAssertEqual(downloads.state(of: course), .cancelled, "not asked for: stays cancelled")
+        XCTAssertEqual(runner.calls, 0)
+
+        downloads.enqueue(course, kind: .update, currentUnitKey: nil, resumingCancelled: true)
+        await waitUntil { downloads.state(of: course) == .complete }
+        XCTAssertEqual(runner.calls, 1)
+        XCTAssertEqual(runner.jobs.first?.unmeteredOnly, false)
+    }
+
+    // MARK: Awaiting a download, and a version that still won't open
+
+    @MainActor
+    func testDownloadReturnsOnceTheVersionIsOnTheDevice() async throws {
+        let runner = FakeRunner()
+        let downloads = coordinator(runner)
+        try await downloads.download(course, kind: .update, currentUnitKey: "u1")
+        XCTAssertEqual(downloads.state(of: course), .complete)
+        XCTAssertEqual(runner.jobs.first?.plan.currentUnitKey, "u1")
+    }
+
+    @MainActor
+    func testDownloadThrowsWhenTheRunFailsForGood() async {
+        let runner = FakeRunner([fails(CdnFetchError(url: "u", status: 404))])
+        let downloads = coordinator(runner)
+        do {
+            try await downloads.download(course, kind: .update, currentUnitKey: nil)
+            XCTFail("expected a failure")
+        } catch {
+            XCTAssertTrue(error is CourseDownloadFailedError)
+        }
+    }
+
+    @MainActor
+    func testMarkFailedKeepsTheJobSoTryAgainStartsItOver() async {
+        let runner = FakeRunner()
+        let jobs = InMemoryCourseDownloadJobStore()
+        let downloads = coordinator(runner, jobs: jobs)
+        downloads.markFailed(course, kind: .first, currentUnitKey: "u1")
+        XCTAssertEqual(downloads.state(of: course), .failed)
+        XCTAssertEqual(downloads.state(of: course)?.action, .tryAgain)
+        XCTAssertEqual(jobs.jobs().map { $0.course }, [course])
+
+        downloads.tryNow(course)
+        await waitUntil { downloads.state(of: course) == .complete }
+        XCTAssertEqual(runner.calls, 1)
     }
 }

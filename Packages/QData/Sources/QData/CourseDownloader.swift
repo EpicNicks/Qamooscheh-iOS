@@ -62,7 +62,10 @@ public struct CourseDownloader: Sendable {
     private let cdn: CdnClient
     private let store: ContentFileStore
     private let fetcher: ContentFetcher
+    /// Where the files it keeps are downloaded, when not through `fetcher` (a background session).
+    private let storeFiles: StoreFileDownloading?
     private let parallelism: Int
+    private let retryDelay: TimeInterval
 
     public init(
         cdn: CdnClient, store: ContentFileStore, session: URLSession = .shared, parallelism: Int = 6, retryDelay: TimeInterval = 1
@@ -72,12 +75,25 @@ public struct CourseDownloader: Sendable {
             parallelism: parallelism, retryDelay: retryDelay)
     }
 
-    /// Reads every file through `fetcher` (a background session, say), trying each again as `RetryingContentFetcher` does.
-    public init(cdn: CdnClient, store: ContentFileStore, fetcher: ContentFetcher, parallelism: Int = 6, retryDelay: TimeInterval = 1) {
+    /// Reads every file through `fetcher`, trying each again as `RetryingContentFetcher` does. With `files`, the manifest
+    /// and what is read to find the files still come through `fetcher`, while every file kept is handed to `files` (a
+    /// background session), a unit's at once, and tried again under the same rules.
+    public init(
+        cdn: CdnClient, store: ContentFileStore, fetcher: ContentFetcher, files: StoreFileDownloading? = nil,
+        parallelism: Int = 6, retryDelay: TimeInterval = 1
+    ) {
         self.cdn = cdn
         self.store = store
         self.fetcher = RetryingContentFetcher(fetcher, retryDelay: retryDelay)
+        self.storeFiles = files
         self.parallelism = max(1, parallelism)
+        self.retryDelay = retryDelay
+    }
+
+    /// The learner cancelled `courseCode`: its transfers still under way on `files` stop; other courses' go on. Files
+    /// already in are kept.
+    public func cancelTransfers(courseCode: String) {
+        storeFiles?.cancel(courseCode: courseCode)
     }
 
     /// True when the version's base is on disk (the version can be opened offline).
@@ -313,7 +329,9 @@ public struct CourseDownloader: Sendable {
 
         func locate(_ path: String) throws -> Target {
             let url = try downloader.cdn.contentURL(courseCode: courseCode, version: version, relativePath: path)
-            return Target(key: try downloader.key(for: url, courseCode: courseCode, version: version), url: url)
+            return Target(
+                key: try downloader.key(for: url, courseCode: courseCode, version: version), url: url,
+                courseCode: courseCode, version: version)
         }
 
         func isStored(_ path: String) -> Bool {
@@ -476,15 +494,12 @@ public struct CourseDownloader: Sendable {
     fileprivate struct Target: Sendable {
         let key: String
         let url: URL
+        /// The course version it is fetched for, so a cancel stops only that course's transfers.
+        let courseCode: String
+        let version: Int
 
         /// `audio/<sha256>.<ext>` names its own hash.
-        var expectedSha256: String? {
-            let parts = key.split(separator: "/")
-            guard parts.count == 2, parts[0] == "audio" else { return nil }
-            let stem = String(parts[1].split(separator: ".", maxSplits: 1)[0]).lowercased()
-            let isHex = stem.count == 64 && stem.allSatisfy { $0.isHexDigit }
-            return isHex ? stem : nil
-        }
+        var expectedSha256: String? { contentAddressedSha256(key) }
     }
 
     fileprivate func key(for url: URL, courseCode: String, version: Int) throws -> String {
@@ -498,7 +513,7 @@ public struct CourseDownloader: Sendable {
         return decoded
     }
 
-    /// Fetches `targets`, `parallelism` at a time. A file that fails is recorded in `failures` and the rest go on, until
+    /// Fetches `targets`, `parallelism` at a time (all at once on a background session, which runs them as it sees fit). A file that fails is recorded in `failures` and the rest go on, until
     /// `failures` gives up. Returns whether every target is in.
     private func fetchAll(_ targets: [Target], _ tracker: Tracker, _ failures: Failures) async throws -> Bool {
         var seen = Set<String>()
@@ -506,10 +521,11 @@ public struct CourseDownloader: Sendable {
         try Task.checkCancellation()
         tracker.discover(unique.count)
         let missed = Counter()
+        let width = storeFiles == nil ? parallelism : max(1, unique.count)
         try await withThrowingTaskGroup(of: Void.self) { group in
             var iterator = unique.makeIterator()
             var running = 0
-            while running < parallelism, let target = iterator.next() {
+            while running < width, let target = iterator.next() {
                 group.addTask { try await self.fetchKeepingOn(target, tracker, failures, missed) }
                 running += 1
             }
@@ -552,6 +568,11 @@ public struct CourseDownloader: Sendable {
                 return
             }
         }
+        if let files = storeFiles {
+            try await place(target, with: files)
+            tracker.finished()
+            return
+        }
         let data = try await fetchData(target.url)
         if let expected {
             let actual = Sha256.hex(data)
@@ -562,6 +583,25 @@ public struct CourseDownloader: Sendable {
         try Task.checkCancellation()
         try store.write(data, to: target.key)
         tracker.finished()
+    }
+
+    /// Hands `target` to `files`, trying again as `RetryingContentFetcher` does: only a failure worth retrying, at most
+    /// `RetryingContentFetcher.attempts` times, after `retryDelay` times the attempt.
+    private func place(_ target: Target, with files: StoreFileDownloading) async throws {
+        var attempt = 1
+        while true {
+            do {
+                try await files.download(
+                    StoreFileRequest(key: target.key, url: target.url, courseCode: target.courseCode, version: target.version))
+                return
+            } catch {
+                try Task.checkCancellation()
+                guard attempt < RetryingContentFetcher.attempts, RetryingContentFetcher.isTransient(error) else { throw error }
+                let seconds = retryDelay * Double(attempt)
+                try await Task.sleep(nanoseconds: UInt64(max(0, seconds) * 1_000_000_000))
+                attempt += 1
+            }
+        }
     }
 
     /// Serialises progress callbacks so `done` and `discovered` never go backwards.

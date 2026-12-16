@@ -11,6 +11,8 @@ import QData
 public final class SignedInShell: ObservableObject {
     public let app: AppEnvironment?
     public let onboarding: OnboardingService?
+    /// The app's course downloads (one coordinator for the whole app); nil in previews and tests.
+    public let downloads: CourseDownloadCoordinator?
 
     @Published public private(set) var userId: String?
     @Published public private(set) var bootstrap: BootstrapResponse?
@@ -48,9 +50,11 @@ public final class SignedInShell: ObservableObject {
     public init(
         app: AppEnvironment?,
         onboarding: OnboardingService? = nil,
+        downloads: CourseDownloadCoordinator? = nil,
         onSignedOut: @escaping @MainActor @Sendable () -> Void = {}
     ) {
         let box = ViewerBox()
+        self.downloads = downloads
         self.viewer = box
         self.app = app
         self.onboarding = onboarding
