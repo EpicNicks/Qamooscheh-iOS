@@ -103,7 +103,6 @@ private struct BasicsTracing: View {
                     })
                     PathPopupButton(text: "Check", kind: .primary, palette: palette, action: check)
                         .disabled(strokes.isEmpty)
-                        .opacity(strokes.isEmpty ? 0.5 : 1)
                 }
             }
         }
