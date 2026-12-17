@@ -15,30 +15,93 @@ public struct LearnTab: View {
     @State private var switcher: CourseSwitcherModel?
     @State private var presenting = false
     @State private var path: [AppRoute] = []
+    @StateObject private var basics: BasicsModel
+    /// Journey Basics lies to the left of the Journey: both are the tab's root, and one slides past the other.
+    @State private var showingBasics = false
+    /// Goes up with each slide, so the Journey is at its start, where the way in is, on the way back.
+    @State private var journeyTop = 0
+    @State private var basicsLesson: BasicsLessonTarget?
+    @State private var offeringBasics = false
     @Environment(\.startLesson) private var startLesson
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(shell: SignedInShell) {
         self.shell = shell
         _host = StateObject(wrappedValue: PathHostModel(shell: shell))
+        _basics = StateObject(wrappedValue: BasicsModel(services: shell.app?.basics))
+    }
+
+    private var glossary: Glossary { shell.app?.glossary ?? loadGlossary() }
+
+    private var entrance: PathBasicsEntrance? {
+        guard case .ready(let content, let statuses) = basics.state, content.course.code == shell.course?.code else { return nil }
+        return PathBasicsEntrance(
+            hint: basicsHint(content.lessons, statuses: statuses), topRequest: journeyTop, onOpen: { slide(toBasics: true) })
+    }
+
+    private func slide(toBasics: Bool) {
+        journeyTop += 1
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.35)) { showingBasics = toBasics }
+    }
+
+    private func answerOffer(yes: Bool, dontAskAgain: Bool) {
+        offeringBasics = false
+        if dontAskAgain { Task { await basics.dismissOffer() } }
+        if yes {
+            path = []
+            slide(toBasics: true)
+        }
     }
 
     public var body: some View {
+        stack
+            .accessibilityHidden(offeringBasics)
+            .overlay {
+                if offeringBasics {
+                    BasicsOfferDialog(
+                        onYes: { answerOffer(yes: true, dontAskAgain: $0) },
+                        onNo: { answerOffer(yes: false, dontAskAgain: $0) })
+                }
+            }
+            .basicsLessonCover(item: $basicsLesson) { target in
+                BasicsLessonScreen(
+                    model: basics, lessonKey: target.key, glossary: glossary,
+                    onNextLesson: { basicsLesson?.key = $0 }, onExit: { basicsLesson = nil })
+                    // A new lesson is a new screen; the cover itself stays up.
+                    .id(target.key)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: LessonQuit.notification)) { note in
+                guard let key = LessonQuit.skillKey(in: note) else { return }
+                Task { offeringBasics = await basics.offers(afterQuitting: key, units: host.path.state.units) }
+            }
+            .onChange(of: shell.course?.code) { _, _ in
+                // Another course: its Journey, not the last one's Basics.
+                showingBasics = false
+                offeringBasics = false
+            }
+    }
+
+    private var stack: some View {
         NavigationStack(path: $path) {
-            PathScreen(
-                model: host.path,
-                download: host.download,
-                themeIndex: host.themeIndex,
-                header: PathHeaderInfo(courseName: shell.courseName, streakDays: shell.streakDays, totalXp: shell.totalXp),
-                updateBanner: host.banner,
-                navigator: AppPathNavigator(startLesson: startLesson, push: { path.append($0) }),
-                stowFlow: host.stowFlow,
-                stowReminder: host.stowReminder,
-                onDownloadAction: { host.downloadAction($0) },
-                onPickCourse: openSwitcher,
-                onUpdate: { Task { await host.openRollForward() } },
-                onConfirmUpdate: { _ = host.confirmRollForward() })
+            GeometryReader { proxy in
+                ZStack {
+                    journey
+                        .offset(x: showingBasics ? proxy.size.width : 0)
+                        .accessibilityHidden(showingBasics)
+                        .allowsHitTesting(!showingBasics)
+                    if showingBasics {
+                        BasicsListView(state: basics.state, glossary: glossary, actions: BasicsListActions(
+                            onBack: { slide(toBasics: false) },
+                            onOpenLesson: { basicsLesson = BasicsLessonTarget(key: $0) },
+                            onSkip: { basics.skip($0) },
+                            onOpenLetters: { path.append(.glossaryPage([BasicsListView.lettersPage])) }))
+                            .transition(.move(edge: .leading))
+                            .zIndex(1)
+                    }
+                }
+            }
                 .courseDownloadBanner(shell)
-                .navigationTitle("Learn")
+                .navigationTitle(showingBasics ? "Journey Basics" : "Learn")
                 .navigationDestination(for: AppRoute.self) { route in
                     AppRouteDestination(route: route, shell: shell, path: $path)
                 }
@@ -61,6 +124,7 @@ public struct LearnTab: View {
                     message: { Text(host.updateConsent?.message ?? "") })
         }
         .onReceive(shell.$bootstrap.compactMap { $0 }) { bootstrap in
+            basics.open(bootstrap.course)
             Task { await host.bootstrapChanged(bootstrap) }
         }
         .onReceive(NotificationCenter.default.publisher(for: CourseUpdateReview.notification)) { _ in
@@ -77,10 +141,45 @@ public struct LearnTab: View {
         }
     }
 
+    private var journey: some View {
+        PathScreen(
+            model: host.path,
+            download: host.download,
+            themeIndex: host.themeIndex,
+            header: PathHeaderInfo(courseName: shell.courseName, streakDays: shell.streakDays, totalXp: shell.totalXp),
+            updateBanner: host.banner,
+            navigator: AppPathNavigator(startLesson: startLesson, push: { path.append($0) }),
+            basics: entrance,
+            stowFlow: host.stowFlow,
+            stowReminder: host.stowReminder,
+            onDownloadAction: { host.downloadAction($0) },
+            onPickCourse: openSwitcher,
+            onUpdate: { Task { await host.openRollForward() } },
+            onConfirmUpdate: { _ = host.confirmRollForward() })
+    }
+
     private func openSwitcher() {
         guard let model = shell.makeSwitcherModel(onSwitched: { presenting = false }) else { return }
         switcher = model
         presenting = true
+    }
+}
+
+/// The Basics lesson on screen. One id whatever the lesson, so "Next lesson" changes the cover's content, not the cover.
+struct BasicsLessonTarget: Identifiable, Equatable {
+    var key: String
+    var id: String { "basics" }
+}
+
+private extension View {
+    /// Full screen like a Journey lesson; a sheet where there are no covers (the packages' macOS tests).
+    @ViewBuilder
+    func basicsLessonCover<Cover: View>(item: Binding<BasicsLessonTarget?>, @ViewBuilder content: @escaping (BasicsLessonTarget) -> Cover) -> some View {
+        #if os(iOS)
+        fullScreenCover(item: item, content: content)
+        #else
+        sheet(item: item, content: content)
+        #endif
     }
 }
 
@@ -224,6 +323,8 @@ struct AppRouteDestination: View {
             TopicDestination(themeId: id, shell: shell, startLesson: startLesson)
         case .glossary:
             GlossaryDestination(shell: shell)
+        case .glossaryPage(let page):
+            GlossaryPageView(courseCode: shell.course?.code, glossary: shell.app?.glossary ?? loadGlossary(), path: page)
         case .flashcards:
             FlashcardsScreen(model: shell.flashcards, onBack: { if !path.isEmpty { path.removeLast() } })
         case .vocabulary:

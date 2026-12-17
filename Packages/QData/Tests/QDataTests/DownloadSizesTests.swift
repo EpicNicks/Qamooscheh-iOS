@@ -58,6 +58,26 @@ final class DownloadSizesTests: XCTestCase {
             DownloadSelection(text: .units(["u1"])))
     }
 
+    // MARK: Journey Basics
+
+    func testJourneyBasicsCountsInEveryWindow() {
+        var m = manifest()
+        m.sizes?.basicsBytes = 40
+        m.sizes?.basicsAudioBytes = ["a": 20]
+        XCTAssertEqual(DownloadSizes.text(manifest: m, scope: .currentUnit, currentIndex: 1), DownloadSize(bytes: 10_240))
+        var here = OnDeviceContent()
+        func audio(_ scope: DownloadScope, recordings: [UnitRecordingCount]? = nil) -> DownloadSize? {
+            DownloadSizes.audio(
+                manifest: m, voices: voices, ticked: ["a", "b"], scope: scope, currentIndex: 1, onDevice: here, recordings: recordings)
+        }
+        XCTAssertEqual(audio(.currentUnit), DownloadSize(bytes: 20 + 2 + 20))
+        XCTAssertEqual(audio(.wholeCourse), DownloadSize(bytes: 1_500), "already in the voices' totals")
+        here.basicsAudioShare = ["a": 0.5]
+        XCTAssertEqual(audio(.currentUnit), DownloadSize(bytes: 20 + 2 + 10, approximate: true))
+        here.basicsAudioShare = ["a": 1]
+        XCTAssertEqual(audio(.currentUnit), DownloadSize(bytes: 22))
+    }
+
     // MARK: Text
 
     func testTextWindowSumsIndexesAndTheWindowsUnits() {

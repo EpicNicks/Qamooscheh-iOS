@@ -62,6 +62,8 @@ public struct AppEnvironment: @unchecked Sendable {
     /// Keeps the lesson reading aids in step with /v1/prefs/display and knows whether the vowel-marks offer was
     /// answered; nil in tests.
     public let displayPrefs: DisplayPrefsSync?
+    /// Journey Basics' lessons, progress and queue; nil in tests and previews.
+    public let basics: BasicsServices?
 
     public init(
         profile: ProfileService,
@@ -91,8 +93,10 @@ public struct AppEnvironment: @unchecked Sendable {
         path: PathServices? = nil,
         storyReader: StoryReaderServices? = nil,
         flushReaderCompletions: @escaping @Sendable () async -> Void = {},
-        displayPrefs: DisplayPrefsSync? = nil
+        displayPrefs: DisplayPrefsSync? = nil,
+        basics: BasicsServices? = nil
     ) {
+        self.basics = basics
         self.displayPrefs = displayPrefs
         self.flushReaderCompletions = flushReaderCompletions
         self.storyReader = storyReader
@@ -219,12 +223,15 @@ public struct AppEnvironment: @unchecked Sendable {
         let prefsProvider = PrefsSyncProvider(api: PrefsRepository(client: client))
         let displayPrefs = DisplayPrefsSync(api: DisplayPrefsRepository(client: client))
         displayPrefs.observeLocalChanges()
+        let basicsRepository = BasicsRepository(
+            api: BasicsApi(client: client), store: contentStore, currentUserId: userId, onEarned: { BasicsRefresh.announce() })
         let forget: @Sendable (String) async -> Void = { uid in
             guard !uid.isEmpty else { return }
             await reminders?.cancelAll()
             await prefsProvider.clear(userId: uid)
             try? await cardStore.clear(userId: uid)
             try? await completedStore.clear(userId: uid)
+            try? await basicsRepository.clearProgress(userId: uid)
         }
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSTemporaryDirectory())
@@ -237,6 +244,10 @@ public struct AppEnvironment: @unchecked Sendable {
         let flushAll: @Sendable (String) async -> Void = { uid in
             await flushQueue?(uid)
             _ = try? await readingQueue.flush(userId: uid)
+        }
+        let preferredVoice: @Sendable (String) async -> String? = { code in
+            guard let uid = await userId() else { return nil }
+            return await prefsProvider.sync(userId: uid, courseCode: code).prefs?.preferredVoice
         }
         return AppEnvironment(
             profile: LiveProfileService(client: client),
@@ -274,6 +285,7 @@ public struct AppEnvironment: @unchecked Sendable {
                         directory: support.appendingPathComponent("offline-queue", isDirectory: true)))
                     try? await queue.clear(userId: uid)
                     try? await readingQueue.clear(userId: uid)
+                    try? await basicsRepository.clear(userId: uid)
                     LessonDraftStore.removeAll(
                         directory: support.appendingPathComponent("lesson-drafts", isDirectory: true), userId: uid)
                 }.value
@@ -292,13 +304,13 @@ public struct AppEnvironment: @unchecked Sendable {
                 completedStore: completedStore, userId: userId, storeFiles: storeFiles),
             storyReader: StoryReaderServices.live(
                 reader: reader, course: pinned,
-                preferredVoice: { code in
-                    guard let uid = await userId() else { return nil }
-                    return await prefsProvider.sync(userId: uid, courseCode: code).prefs?.preferredVoice
-                },
+                preferredVoice: preferredVoice,
                 files: contentStore, submitter: readingSubmitter),
             flushReaderCompletions: { await readingSubmitter.flushPending(ignoreBackoff: true) },
-            displayPrefs: displayPrefs)
+            displayPrefs: displayPrefs,
+            basics: BasicsServices.live(
+                repository: basicsRepository, reader: reader, contentStore: contentStore, userId: userId,
+                preferredVoice: preferredVoice))
     }
 }
 

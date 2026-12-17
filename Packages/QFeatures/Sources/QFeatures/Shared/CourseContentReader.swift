@@ -121,6 +121,11 @@ public struct CourseContentReader: Sendable {
         try decode(CourseManifest.self, course: course, path: "manifest.json")
     }
 
+    /// Journey Basics' lessons, by the manifest's `basicsPath`; nil when the file isn't on disk.
+    public func basics(_ course: CourseRef, path: String) throws -> BasicsArtifact? {
+        try decode(BasicsArtifact.self, course: course, path: path)
+    }
+
     /// A unit file by its path under the version root (a manifest entry's `path`).
     public func unitArtifact(_ course: CourseRef, path: String) throws -> UnitArtifact? {
         return try decode(UnitArtifact.self, course: course, path: path)
