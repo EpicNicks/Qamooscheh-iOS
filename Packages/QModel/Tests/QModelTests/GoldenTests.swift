@@ -389,7 +389,7 @@ final class GoldenTests: XCTestCase {
         {"courseCode":"fa","version":4,"units":[{"id":"u1","path":"units/u1.json","bytes":238104,
          "audioBytes":{"setareh":5912345,"hooman":2201234}}],"lexemeIndexPath":"lexemes.json",
          "themeIndexPath":"themes.json","audioIndexPath":"audio.json","verbIndexPath":"verbs.json",
-         "sizes":{"indexBytes":17662164,"themeLessonBytes":0,"themeLessonAudioBytes":{}}}
+         "basicsPath":"basics.json","sizes":{"indexBytes":17662164,"themeLessonBytes":0,"themeLessonAudioBytes":{},"basicsBytes":31420,"basicsAudioBytes":{"sara":52000}}}
         """)
         XCTAssertEqual(sized.units[0].bytes, 238104)
         XCTAssertEqual(sized.units[0].audioBytes?["hooman"], 2201234)

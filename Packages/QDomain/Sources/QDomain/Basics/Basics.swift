@@ -56,14 +56,6 @@ public func basicsHighlight(_ show: String, _ highlight: String?) -> Range<Int>?
     return nil
 }
 
-/// Whether an option has Latin letters, so it reads left to right like the rest of the app; a bare Persian one is script.
-public func isLatinText(_ text: String) -> Bool {
-    text.unicodeScalars.contains { scalar in
-        guard scalar.properties.isAlphabetic else { return false }
-        return scalar.value < 0x0250 || (0x1E00...0x1EFF).contains(scalar.value)
-    }
-}
-
 /// Where a learner is in one lesson: its cards, then its questions until each has been right once.
 public struct BasicsRun: Equatable, Sendable {
     public let lesson: BasicsLesson
