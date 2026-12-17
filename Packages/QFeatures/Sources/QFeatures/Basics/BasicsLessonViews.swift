@@ -285,7 +285,7 @@ struct BasicsLessonContent: View {
         let wrong = run.picked == option && !right
         return Button(action: { actions.onPick(option) }) {
             Group {
-                if isLatinText(text) {
+                if hasLatinLetters(text) {
                     Text(text)
                         .font(.system(size: 18, weight: .bold))
                         .foregroundColor(Color(argb: p.text))

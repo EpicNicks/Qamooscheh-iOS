@@ -49,9 +49,9 @@ final class BasicsTests: XCTestCase {
     }
 
     func testLatinOptionsReadAsText() {
-        XCTAssertTrue(isLatinText("\u{00E2}"))
-        XCTAssertTrue(isLatinText("be (\u{0628})"))
-        XCTAssertFalse(isLatinText("\u{0628}"))
+        XCTAssertTrue(hasLatinLetters("\u{00E2}"))
+        XCTAssertTrue(hasLatinLetters("be (\u{0628})"))
+        XCTAssertFalse(hasLatinLetters("\u{0628}"))
     }
 
     func testAMissComesBackAtTheEnd() {
