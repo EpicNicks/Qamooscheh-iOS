@@ -15,6 +15,8 @@ public enum BasicsShowcasePage: Sendable, CaseIterable {
     case wrong
     case finished
     case offlineFinish
+    case drawing
+    case drawingTraced
 }
 
 /// Journey Basics' screens over fixture lessons, for the app's snapshot tests.
@@ -37,10 +39,18 @@ public struct BasicsShowcase: View {
             questions: [BasicsQuestion(
                 prompt: "Which short vowel is this?", options: ["a", "e", "o"], answerIndex: 0, fixedOrder: true,
                 show: "\u{062F}\u{064E}\u{0633}\u{062A}", highlight: "\u{062F}\u{064E}", note: "The mark above the letter is a.", audio: ["v1": ["x"]])]),
-        BasicsLesson(key: "letters-jim", title: "The jim family"),
+        BasicsLesson(key: "letters-jim", title: "The jim family", drawings: [drawing]),
         BasicsLesson(key: "short-vowels", title: "Short vowels"),
         BasicsLesson(key: "ezafe", title: "The ezafe"),
     ]
+
+    static let drawing = BasicsDrawing(key: "draw-jim", title: "Draw \u{062C}", glyphs: [
+        BasicsGlyph(letter: "\u{062C}", forms: ["isolated", "initial", "medial", "final"]),
+    ])
+
+    private func drawing(passed: Int, strokes: [TraceStroke] = []) -> some View {
+        BasicsDrawingContent(title: Self.drawing.title, steps: drawingSteps(Self.drawing), passed: passed, result: nil, strokes: strokes)
+    }
 
     private static func run(_ steps: (inout BasicsRun) -> Void) -> BasicsRun {
         var run = BasicsRun(lesson: lessons[0])
@@ -72,6 +82,10 @@ public struct BasicsShowcase: View {
             lesson(Self.run { $0.nextCard(); $0.pick(0); $0.continueOn() }, result: .sent(xp: 10))
         case .offlineFinish:
             lesson(Self.run { $0.nextCard(); $0.pick(0); $0.continueOn() }, result: .kept)
+        case .drawing:
+            drawing(passed: 0)
+        case .drawingTraced:
+            drawing(passed: 2, strokes: [(0...20).map { CGPoint(x: 0.1 + Double($0) * 0.04, y: 0.5) }, [CGPoint(x: 0.5, y: 0.7)]])
         }
     }
 

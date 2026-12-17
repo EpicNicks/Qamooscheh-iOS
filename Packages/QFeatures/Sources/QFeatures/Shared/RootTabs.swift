@@ -64,11 +64,15 @@ public struct LearnTab: View {
                 }
             }
             .basicsLessonCover(item: $basicsLesson) { target in
-                BasicsLessonScreen(
-                    model: basics, lessonKey: target.key, glossary: glossary,
-                    onNextLesson: { basicsLesson?.key = $0 }, onExit: { basicsLesson = nil })
-                    // A new lesson is a new screen; the cover itself stays up.
-                    .id(target.key)
+                if target.drawing {
+                    BasicsDrawingScreen(model: basics, drawingKey: target.key, onExit: { basicsLesson = nil })
+                } else {
+                    BasicsLessonScreen(
+                        model: basics, lessonKey: target.key, glossary: glossary,
+                        onNextLesson: { basicsLesson?.key = $0 }, onExit: { basicsLesson = nil })
+                        // A new lesson is a new screen; the cover itself stays up.
+                        .id(target.key)
+                }
             }
             .onReceive(NotificationCenter.default.publisher(for: LessonQuit.notification)) { note in
                 guard let key = LessonQuit.skillKey(in: note) else { return }
@@ -94,7 +98,8 @@ public struct LearnTab: View {
                             onBack: { slide(toBasics: false) },
                             onOpenLesson: { basicsLesson = BasicsLessonTarget(key: $0) },
                             onSkip: { basics.skip($0) },
-                            onOpenLetters: { path.append(.glossaryPage([BasicsListView.lettersPage])) }))
+                            onOpenLetters: { path.append(.glossaryPage([BasicsListView.lettersPage])) },
+                            onOpenDrawing: { basicsLesson = BasicsLessonTarget(key: $0, drawing: true) }))
                             .transition(.move(edge: .leading))
                             .zIndex(1)
                     }
@@ -165,9 +170,10 @@ public struct LearnTab: View {
     }
 }
 
-/// The Basics lesson on screen. One id whatever the lesson, so "Next lesson" changes the cover's content, not the cover.
+/// The Basics lesson or drawing on screen. One id whatever the lesson, so "Next lesson" changes the cover's content, not the cover.
 struct BasicsLessonTarget: Identifiable, Equatable {
     var key: String
+    var drawing = false
     var id: String { "basics" }
 }
 
