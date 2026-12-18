@@ -65,6 +65,24 @@ public func hasLatinLetters(_ text: String) -> Bool {
     }
 }
 
+/// One form of one letter to trace: `glyph` shows it with a joining stroke on each side that joins a neighbour.
+public struct DrawingStep: Equatable, Sendable {
+    public let name: String
+    public let form: LetterForm
+    public let glyph: String
+}
+
+/// Every form a drawing node asks for, in order.
+public func drawingSteps(_ drawing: BasicsDrawing) -> [DrawingStep] {
+    drawing.glyphs.flatMap { glyph -> [DrawingStep] in
+        let forms = glyph.forms.compactMap { LetterForm(rawValue: $0) }
+        let name = abjadLetters.first { $0.letter == glyph.letter }?.nameRomanized ?? glyph.letter
+        return forms.map {
+            DrawingStep(name: name, form: $0, glyph: letterInForm(glyph.letter, joinsNext: forms.contains(.initial), $0))
+        }
+    }
+}
+
 /// Where a learner is in one lesson: its cards, then its questions until each has been right once.
 public struct BasicsRun: Equatable, Sendable {
     public let lesson: BasicsLesson

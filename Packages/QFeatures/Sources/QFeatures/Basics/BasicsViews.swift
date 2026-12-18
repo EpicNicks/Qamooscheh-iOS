@@ -100,6 +100,7 @@ struct BasicsListActions {
     var onOpenLesson: (String) -> Void = { _ in }
     var onSkip: (String) -> Void = { _ in }
     var onOpenLetters: () -> Void = {}
+    var onOpenDrawing: (String) -> Void = { _ in }
 }
 
 /// Every lesson in order, none of them locked and each one skippable on the spot.
@@ -165,6 +166,11 @@ struct BasicsListView: View {
                 BasicsRow(
                     number: index + 1, lesson: lesson, status: statuses[lesson.key], upNext: next == lesson.key, palette: p,
                     onOpen: { actions.onOpenLesson(lesson.key) }, onSkip: { actions.onSkip(lesson.key) })
+                ForEach(lesson.drawings, id: \.key) { drawing in
+                    BasicsDrawingRow(
+                        title: drawing.title, done: statuses[drawing.key] == .completed, palette: p,
+                        onOpen: { actions.onOpenDrawing(drawing.key) })
+                }
             }
         }
     }
@@ -235,6 +241,51 @@ private struct BasicsRow: View {
                 .accessibilityLabel("Skip \(lesson.title)")
             }
         }
+    }
+}
+
+/// A drawing, hung off the lesson that teaches its letters. Nothing asks for it, so it has no number and nothing to skip.
+private struct BasicsDrawingRow: View {
+    let title: String
+    let done: Bool
+    let palette: AppPalette
+    let onOpen: () -> Void
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Radii.standard.md, style: .continuous)
+        let gap = Spacing.standard.s2
+        HStack(spacing: gap) {
+            // The branch it hangs on, from under the lesson above.
+            GeometryReader { proxy in
+                Path { path in
+                    path.move(to: CGPoint(x: 1, y: -gap))
+                    path.addLine(to: CGPoint(x: 1, y: proxy.size.height / 2))
+                    path.addLine(to: CGPoint(x: proxy.size.width, y: proxy.size.height / 2))
+                }
+                .stroke(Color(argb: palette.border), lineWidth: 2)
+            }
+            .frame(width: 20)
+            .accessibilityHidden(true)
+            Button(action: onOpen) {
+                HStack(spacing: gap) {
+                    Text(title)
+                        .font(.system(size: 16))
+                        .foregroundColor(Color(argb: palette.text))
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Text(done ? "Done" : "Optional").font(.system(size: 13)).foregroundColor(Color(argb: palette.textMuted))
+                }
+                .padding(.horizontal, Spacing.standard.s3)
+                .padding(.vertical, gap)
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .background(shape.fill(Color(argb: palette.surface)))
+                .overlay(shape.strokeBorder(Color(argb: done ? palette.primary : palette.border), lineWidth: 1))
+                .contentShape(shape)
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .combine)
+        }
+        .padding(.leading, 32 + gap)
     }
 }
 

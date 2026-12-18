@@ -18,13 +18,19 @@ public struct BasicsLesson: Codable, Equatable, Sendable {
     public var glossaryRef: String?
     public var cards: [BasicsCard]
     public var questions: [BasicsQuestion]
+    /// Optional drawing nodes for the letters this lesson teaches. No lesson needs one.
+    public var drawings: [BasicsDrawing]
 
-    public init(key: String, title: String, glossaryRef: String? = nil, cards: [BasicsCard] = [], questions: [BasicsQuestion] = []) {
+    public init(
+        key: String, title: String, glossaryRef: String? = nil, cards: [BasicsCard] = [], questions: [BasicsQuestion] = [],
+        drawings: [BasicsDrawing] = []
+    ) {
         self.key = key
         self.title = title
         self.glossaryRef = glossaryRef
         self.cards = cards
         self.questions = questions
+        self.drawings = drawings
     }
 
     public init(from decoder: Decoder) throws {
@@ -34,6 +40,31 @@ public struct BasicsLesson: Codable, Equatable, Sendable {
         glossaryRef = try c.decodeIfPresent(String.self, forKey: .glossaryRef)
         cards = try c.decodeIfPresent([BasicsCard].self, forKey: .cards) ?? []
         questions = try c.decodeIfPresent([BasicsQuestion].self, forKey: .questions) ?? []
+        drawings = try c.decodeIfPresent([BasicsDrawing].self, forKey: .drawings) ?? []
+    }
+}
+
+/// `key` is finished like a lesson's. `glyphs` are traced in order, each in every form it lists.
+public struct BasicsDrawing: Codable, Equatable, Sendable {
+    public var key: String
+    public var title: String
+    public var glyphs: [BasicsGlyph]
+
+    public init(key: String, title: String, glyphs: [BasicsGlyph]) {
+        self.key = key
+        self.title = title
+        self.glyphs = glyphs
+    }
+}
+
+/// `forms` are isolated, initial, medial and final; a letter that never joins the next lists only isolated and final.
+public struct BasicsGlyph: Codable, Equatable, Sendable {
+    public var letter: String
+    public var forms: [String]
+
+    public init(letter: String, forms: [String]) {
+        self.letter = letter
+        self.forms = forms
     }
 }
 

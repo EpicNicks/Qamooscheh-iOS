@@ -108,7 +108,7 @@ struct BasicsLessonScreen: View {
     }
 }
 
-private struct BasicsLessonUnavailable: View {
+struct BasicsLessonUnavailable: View {
     let message: String
     let onExit: () -> Void
     @Environment(\.colorScheme) private var colorScheme
@@ -150,32 +150,9 @@ struct BasicsLessonContent: View {
 
     private func playing(_ p: AppPalette) -> some View {
         VStack(spacing: 0) {
-            HStack(spacing: Spacing.standard.s2) {
-                Button(action: actions.onExit) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 18, weight: .bold))
-                        .foregroundColor(Color(argb: p.textMuted))
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Close lesson")
-                SessionProgressBar(completed: run.done, total: run.total)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("\(run.done) of \(run.total) done")
-                if skippable {
-                    Button(action: actions.onSkip) {
-                        Text("Skip")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundColor(Color(argb: p.textMuted))
-                            .frame(minWidth: 44, minHeight: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(.horizontal, Spacing.standard.s2)
-            .padding(.vertical, Spacing.standard.s1)
+            BasicsTopBar(
+                done: run.done, total: run.total, closeLabel: "Close lesson", palette: p,
+                onSkip: skippable ? actions.onSkip : nil, onExit: actions.onExit)
             ScrollView {
                 VStack(alignment: .leading, spacing: Spacing.standard.s4) {
                     if let card = run.card {
@@ -324,50 +301,14 @@ struct BasicsLessonContent: View {
     // MARK: Finished
 
     private func finished(_ p: AppPalette) -> some View {
-        VStack(spacing: Spacing.standard.s3) {
-            Text(run.lesson.title)
-                .font(.system(size: 24, weight: .bold))
-                .foregroundColor(Color(argb: p.text))
-                .multilineTextAlignment(.center)
-                .accessibilityAddTraits(.isHeader)
-            resultText(p).frame(minHeight: 48)
-            if let guideTitle = guideTitle {
-                Button(action: actions.onOpenGuide) {
-                    Text("Read more: \(guideTitle)")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundColor(Color(argb: p.primary))
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
+        BasicsFinished(
+            title: run.lesson.title, result: result, palette: p,
+            guide: guideTitle.map { BasicsGuideLink(title: $0, open: actions.onOpenGuide) }
+        ) {
+            if hasNext {
+                PathPopupButton(text: "Next lesson", kind: .primary, palette: p, action: actions.onNextLesson)
             }
-            VStack(spacing: Spacing.standard.s2) {
-                if hasNext {
-                    PathPopupButton(text: "Next lesson", kind: .primary, palette: p, action: actions.onNextLesson)
-                }
-                PathPopupButton(text: "All lessons", kind: .secondary, palette: p, action: actions.onExit)
-            }
-            .frame(maxWidth: 420)
-        }
-        .padding(Spacing.standard.s4)
-        .onChange(of: result) { _, now in
-            if let text = basicsResultText(now) { announce(text) }
-        }
-    }
-
-    @ViewBuilder
-    private func resultText(_ p: AppPalette) -> some View {
-        if let text = basicsResultText(result) {
-            switch result {
-            case .sent:
-                Text(text).font(.system(size: 32, weight: .heavy)).foregroundColor(Color(argb: p.primary))
-            case .refused:
-                Text(text).font(.system(size: 16)).foregroundColor(Color(argb: p.danger)).multilineTextAlignment(.center)
-            default:
-                Text(text).font(.system(size: 16)).foregroundColor(Color(argb: p.textMuted)).multilineTextAlignment(.center)
-            }
-        } else {
-            Color.clear.frame(width: 1, height: 1)
+            PathPopupButton(text: "All lessons", kind: .secondary, palette: p, action: actions.onExit)
         }
     }
 
@@ -376,12 +317,111 @@ struct BasicsLessonContent: View {
     }
 }
 
-/// What the end of a lesson says about its finish: nothing while it is being sent, or for a replay that paid no XP.
-func basicsResultText(_ result: BasicsResult?) -> String? {
+/// The way out, how far along it is, and "Skip" where there is something to skip.
+struct BasicsTopBar: View {
+    let done: Int
+    let total: Int
+    let closeLabel: String
+    let palette: AppPalette
+    var onSkip: (() -> Void)?
+    let onExit: () -> Void
+
+    var body: some View {
+        HStack(spacing: Spacing.standard.s2) {
+            Button(action: onExit) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 18, weight: .bold))
+                    .foregroundColor(Color(argb: palette.textMuted))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(closeLabel)
+            SessionProgressBar(completed: done, total: total)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(done) of \(total) done")
+            if let onSkip = onSkip {
+                Button(action: onSkip) {
+                    Text("Skip")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundColor(Color(argb: palette.textMuted))
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, Spacing.standard.s2)
+        .padding(.vertical, Spacing.standard.s1)
+    }
+}
+
+struct BasicsGuideLink {
+    let title: String
+    let open: () -> Void
+}
+
+/// The end of a lesson or a drawing: what it earned, and where to go from here.
+struct BasicsFinished<Buttons: View>: View {
+    let title: String
+    let result: BasicsResult?
+    var refused = basicsLessonRefused
+    let palette: AppPalette
+    var guide: BasicsGuideLink?
+    @ViewBuilder let buttons: () -> Buttons
+
+    var body: some View {
+        VStack(spacing: Spacing.standard.s3) {
+            Text(title)
+                .font(.system(size: 24, weight: .bold))
+                .foregroundColor(Color(argb: palette.text))
+                .multilineTextAlignment(.center)
+                .accessibilityAddTraits(.isHeader)
+            resultText.frame(minHeight: 48)
+            if let guide = guide {
+                Button(action: guide.open) {
+                    Text("Read more: \(guide.title)")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundColor(Color(argb: palette.primary))
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            VStack(spacing: Spacing.standard.s2) { buttons() }
+                .frame(maxWidth: 420)
+        }
+        .padding(Spacing.standard.s4)
+        .onChange(of: result) { _, now in
+            if let text = basicsResultText(now, refused: refused) { AccessibilityNotification.Announcement(text).post() }
+        }
+    }
+
+    @ViewBuilder
+    private var resultText: some View {
+        if let text = basicsResultText(result, refused: refused) {
+            switch result {
+            case .sent:
+                Text(text).font(.system(size: 32, weight: .heavy)).foregroundColor(Color(argb: palette.primary))
+            case .refused:
+                Text(text).font(.system(size: 16)).foregroundColor(Color(argb: palette.danger)).multilineTextAlignment(.center)
+            default:
+                Text(text).font(.system(size: 16)).foregroundColor(Color(argb: palette.textMuted)).multilineTextAlignment(.center)
+            }
+        } else {
+            Color.clear.frame(width: 1, height: 1)
+        }
+    }
+}
+
+let basicsLessonRefused = "This lesson couldn't be saved."
+
+/// What the end says about the finish: nothing while it is being sent, or for a replay that paid no XP.
+func basicsResultText(_ result: BasicsResult?, refused: String = basicsLessonRefused) -> String? {
     switch result {
     case .sent(let xp): return xp > 0 ? "+\(xp) XP" : nil
     case .kept: return "Saved on this device. Any XP will be added when you're back online."
-    case .refused: return "This lesson couldn't be saved."
+    case .refused: return refused
     case nil: return nil
     }
 }
