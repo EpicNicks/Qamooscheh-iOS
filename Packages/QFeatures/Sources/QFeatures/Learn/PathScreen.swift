@@ -30,6 +30,8 @@ private struct PathRoadFrameKey: PreferenceKey {
     }
 }
 
+private let pathTopId = "path-top"
+
 private func pathRoadRowId(_ unitKey: String) -> String {
     return "road:\(unitKey)"
 }
@@ -43,6 +45,7 @@ public struct PathScreenView: View {
     private let header: PathHeaderInfo
     private let banner: AnyView?
     private let navigator: PathNavigator
+    private let basics: PathBasicsEntrance?
     private let palette: AppPalette?
     private let onDownloadAction: (PathDownloadAction) -> Void
     private let onPickCourse: () -> Void
@@ -60,6 +63,7 @@ public struct PathScreenView: View {
         header: PathHeaderInfo,
         banner: AnyView? = nil,
         navigator: PathNavigator = NoopPathNavigator(),
+        basics: PathBasicsEntrance? = nil,
         palette: AppPalette? = nil,
         onDownloadAction: @escaping (PathDownloadAction) -> Void = { _ in },
         onPickCourse: @escaping () -> Void = {},
@@ -68,6 +72,7 @@ public struct PathScreenView: View {
         onScroll: @escaping (CurrentRoadScroll?) -> Void = { _ in },
         onStow: ((PathSkill) -> Void)? = nil
     ) {
+        self.basics = basics
         self.state = state
         self.download = download
         self.themeIndex = themeIndex
@@ -100,6 +105,7 @@ public struct PathScreenView: View {
                     header: header,
                     banner: banner,
                     navigator: navigator,
+                    basics: basics,
                     palette: p,
                     onPickCourse: onPickCourse,
                     onTogglePopover: onTogglePopover,
@@ -279,6 +285,7 @@ private struct PathReadyView: View {
     let header: PathHeaderInfo
     let banner: AnyView?
     let navigator: PathNavigator
+    let basics: PathBasicsEntrance?
     let palette: AppPalette
     let onPickCourse: () -> Void
     let onTogglePopover: (String) -> Void
@@ -305,7 +312,7 @@ private struct PathReadyView: View {
             ScrollViewReader { reader in
                 ZStack(alignment: .bottomTrailing) {
                     ScrollView {
-                        content(roads: roads, compact: compact, target: target, viewport: viewport)
+                        content(roads: roads, compact: compact, target: target, viewport: viewport, width: proxy.size.width)
                     }
                     .coordinateSpace(name: pathScrollSpace)
                     .onPreferenceChange(PathRoadFrameKey.self) { frame in
@@ -317,6 +324,10 @@ private struct PathReadyView: View {
                         // Open on the current lesson, once per course content, after the first layout.
                         try? await Task.sleep(nanoseconds: 150_000_000)
                         scrollToCurrent(reader, target: target, roads: roads, viewport: viewport, animated: false)
+                    }
+                    .onChange(of: basics?.topRequest) { before, now in
+                        // Only a new request: the way in appearing is not one.
+                        if before != nil, now != nil { reader.scrollTo(pathTopId, anchor: .top) }
                     }
                     if let direction = state.jumpDirection {
                         JumpToCurrentButton(direction: direction, palette: palette) {
@@ -360,7 +371,7 @@ private struct PathReadyView: View {
     }
 
     @ViewBuilder
-    private func content(roads: [UnitRoad], compact: Bool, target: CurrentRoadTarget?, viewport: Double) -> some View {
+    private func content(roads: [UnitRoad], compact: Bool, target: CurrentRoadTarget?, viewport: Double, width: CGFloat) -> some View {
         let column = CGFloat(pathColumnMaxWidth)
         LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
             VStack(spacing: Spacing.standard.s3) {
@@ -381,6 +392,7 @@ private struct PathReadyView: View {
             .frame(maxWidth: .infinity)
             .padding(.top, Spacing.standard.s2)
             .padding(.bottom, Spacing.standard.s3)
+            .id(pathTopId)
 
             ForEach(Array(state.units.enumerated()), id: \.element.unitKey) { index, unit in
                 Section {
@@ -389,6 +401,13 @@ private struct PathReadyView: View {
                             .frame(maxWidth: column)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, Spacing.standard.s2)
+                    }
+                    if index == 0, let basics = basics, !unit.unavailableOffline {
+                        BasicsEntranceView(
+                            entrance: basics, road: roads[index], theme: theme, compact: compact,
+                            offscreen: max((width - column) / 2, Spacing.standard.s3), palette: palette)
+                            .frame(maxWidth: column)
+                            .frame(maxWidth: .infinity)
                     }
                     if unit.unavailableOffline {
                         // Outside the downloaded window and offline: just the header and this line (course-offline-download-choice).
@@ -597,6 +616,7 @@ public struct PathScreen: View {
     private let header: PathHeaderInfo
     private let updateBanner: UpdateBannerModel?
     private let navigator: PathNavigator
+    private let basics: PathBasicsEntrance?
     private let stowFlow: StowFlowModel?
     private let stowReminder: StowReminderModel?
     private let onDownloadAction: (PathDownloadAction) -> Void
@@ -614,6 +634,7 @@ public struct PathScreen: View {
         header: PathHeaderInfo,
         updateBanner: UpdateBannerModel? = nil,
         navigator: PathNavigator = NoopPathNavigator(),
+        basics: PathBasicsEntrance? = nil,
         stowFlow: StowFlowModel? = nil,
         stowReminder: StowReminderModel? = nil,
         onDownloadAction: @escaping (PathDownloadAction) -> Void = { _ in },
@@ -628,6 +649,7 @@ public struct PathScreen: View {
         self.header = header
         self.updateBanner = updateBanner
         self.navigator = navigator
+        self.basics = basics
         self.stowFlow = stowFlow
         self.stowReminder = stowReminder
         self.onDownloadAction = onDownloadAction
@@ -654,6 +676,7 @@ public struct PathScreen: View {
             header: header,
             banner: bannerSlot(),
             navigator: navigator,
+            basics: basics,
             onDownloadAction: onDownloadAction,
             onPickCourse: onPickCourse,
             onTogglePopover: { model.togglePopover($0) },

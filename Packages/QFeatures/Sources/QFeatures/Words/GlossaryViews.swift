@@ -7,24 +7,44 @@ import QDesign
 /// On a leaf the back button steps to the tree before the glossary is left.
 public struct GlossaryScreen: View {
     @ObservedObject private var model: GlossaryModel
+    /// The page this screen was opened on: back from it leaves the glossary.
+    private let root: [String]
 
-    public init(model: GlossaryModel) {
+    public init(model: GlossaryModel, root: [String] = []) {
         self.model = model
+        self.root = root
     }
+
+    private var stepsUp: Bool { model.isOnLeaf && model.path != root }
 
     public var body: some View {
         ScrollView {
             GlossaryContent(model: model).padding(16)
         }
         .navigationTitle("Glossary")
-        .navigationBarBackButtonHidden(model.isOnLeaf)
+        .navigationBarBackButtonHidden(stepsUp)
         .toolbar {
             ToolbarItem(placement: .navigation) {
-                if model.isOnLeaf {
+                if stepsUp {
                     Button(action: { model.up() }) { Label("Glossary", systemImage: "chevron.backward") }
                 }
             }
         }
+    }
+}
+
+/// One glossary page on its own, opened from a Journey Basics lesson or its list.
+struct GlossaryPageView: View {
+    @StateObject private var model: GlossaryModel
+    private let path: [String]
+
+    init(courseCode: String?, glossary: Glossary, path: [String]) {
+        self.path = path
+        _model = StateObject(wrappedValue: GlossaryModel(courseCode: courseCode, glossary: glossary, path: path))
+    }
+
+    var body: some View {
+        GlossaryScreen(model: model, root: path)
     }
 }
 

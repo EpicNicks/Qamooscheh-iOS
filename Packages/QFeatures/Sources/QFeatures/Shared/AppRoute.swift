@@ -5,6 +5,8 @@ public enum AppRoute: Hashable, Sendable {
     case themes
     case topic(String)
     case glossary
+    /// One glossary page, opened straight from elsewhere (Journey Basics): back leaves it.
+    case glossaryPage([String])
     case flashcards
     case vocabulary
     /// The Path's book buttons: one unit's words, or one lesson's when `skillKey` is set.
@@ -25,7 +27,7 @@ public enum AppRoute: Hashable, Sendable {
         switch self {
         case .themes: return "Themes"
         case .topic: return "Topic"
-        case .glossary: return "Glossary"
+        case .glossary, .glossaryPage: return "Glossary"
         case .flashcards: return "Flashcards"
         case .vocabulary, .skillVocabulary: return "Vocabulary"
         case .savedPractice: return "Practice saved words"

@@ -448,7 +448,8 @@ public extension View {
                 } else {
                     LessonHostView(
                         load: { try await environment.makeSession(for: current) },
-                        onExit: { route.wrappedValue = nil }
+                        onExit: { route.wrappedValue = nil },
+                        onQuit: { LessonQuit.announce(current) }
                     )
                 }
             }

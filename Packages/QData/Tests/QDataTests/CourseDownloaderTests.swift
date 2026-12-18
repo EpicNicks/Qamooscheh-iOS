@@ -114,6 +114,32 @@ final class CourseDownloaderTests: XCTestCase {
         XCTAssertEqual(last.done, 9)
     }
 
+    func testJourneyBasicsComesWithTheBaseAndItsRecordingsWithAnyVoice() async throws {
+        let basicsBody = "audio-basics"
+        let basicsAudio = Sha256.hex(Data(basicsBody.utf8))
+        let manifest = manifestJSON.replacingOccurrences(
+            of: "\"verbIndexPath\"", with: "\"basicsPath\":\"basics.json\",\"verbIndexPath\"")
+        var files = fixture()
+        files["/course/fa/v3/manifest.json"] = manifest
+        files["/course/fa/v3/basics.json"] = "{\"lessons\":[{\"key\":\"a\",\"title\":\"A\",\"cards\":[{\"text\":\"t\",\"examples\":[{\"show\":\"x\",\"audio\":{\"v1\":[\"../../../audio/\(basicsAudio).mp3\"]}}]}],\"questions\":[]}]}"
+        files["/audio/\(basicsAudio).mp3"] = basicsBody
+        serve(files)
+        let sha = Sha256.hex(Data(manifest.utf8))
+
+        let silent = InMemoryContentStore()
+        try await makeDownloader(silent).download(
+            courseCode: "fa", version: 3, manifestSha256: sha, selection: DownloadSelection(text: .whole)) { _ in }
+        XCTAssertTrue(silent.exists("course/fa/v3/basics.json"))
+        XCTAssertFalse(silent.exists("audio/\(basicsAudio).mp3"))
+
+        let store = InMemoryContentStore()
+        try await makeDownloader(store).download(
+            courseCode: "fa", version: 3, manifestSha256: sha,
+            selection: DownloadSelection(text: .whole, audio: .units(["u1"]), voices: ["v1"])) { _ in }
+        XCTAssertTrue(store.exists("audio/\(basicsAudio).mp3"))
+        XCTAssertFalse(store.exists("audio/\(audioSha).mp3"), "the whole-course phrases stay out of a window")
+    }
+
     /// The downloader with every kept file on a background session that serves the fixture; reads stay foreground.
     private func makeBackgroundDownloader(
         _ store: ContentFileStore, _ files: [String: String], session: FakeTransferSession = FakeTransferSession()

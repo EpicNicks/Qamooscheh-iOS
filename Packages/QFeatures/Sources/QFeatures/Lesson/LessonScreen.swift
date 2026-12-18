@@ -26,15 +26,18 @@ struct PendingObserver<Content: View>: View {
 public struct LessonScreen: View {
     @ObservedObject private var session: LessonSession
     private let onExit: () -> Void
+    private let onQuit: () -> Void
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The report form for the exercise still being asked is open.
     @State private var reportingAsked = false
     @Environment(\.lessonBackLabel) private var backLabel
 
-    public init(session: LessonSession, onExit: @escaping () -> Void) {
+    /// `onQuit` runs as well as `onExit` when the lesson is left partway (not a test-out).
+    public init(session: LessonSession, onExit: @escaping () -> Void, onQuit: @escaping () -> Void = {}) {
         self.session = session
         self.onExit = onExit
+        self.onQuit = onQuit
     }
 
     public var body: some View {
@@ -85,7 +88,7 @@ public struct LessonScreen: View {
                 if session.setup.isCheckpoint {
                     LeaveCheckpointModal(onKeepGoing: { session.confirmingLeave = false }, onLeave: exit)
                 } else {
-                    SkipLessonModal(onKeepGoing: { session.confirmingLeave = false }, onLeave: exit)
+                    SkipLessonModal(onKeepGoing: { session.confirmingLeave = false }, onLeave: { onQuit(); exit() })
                 }
             }
             if let warning = volumeWarning {
@@ -390,13 +393,15 @@ public struct LessonHostView: View {
 
     private let load: () async throws -> LessonSession?
     private let onExit: () -> Void
+    private let onQuit: () -> Void
     @State private var state: Load = .loading
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.lessonBackLabel) private var backLabel
 
-    public init(load: @escaping () async throws -> LessonSession?, onExit: @escaping () -> Void) {
+    public init(load: @escaping () async throws -> LessonSession?, onExit: @escaping () -> Void, onQuit: @escaping () -> Void = {}) {
         self.load = load
         self.onExit = onExit
+        self.onQuit = onQuit
     }
 
     public var body: some View {
@@ -417,7 +422,7 @@ public struct LessonHostView: View {
             case .empty:
                 endScreen(p, title: LessonScreenLogic.nothingDueTitle, body: LessonScreenLogic.nothingDueBody)
             case .ready(let session):
-                LessonScreen(session: session, onExit: onExit)
+                LessonScreen(session: session, onExit: onExit, onQuit: onQuit)
             }
         }
     }

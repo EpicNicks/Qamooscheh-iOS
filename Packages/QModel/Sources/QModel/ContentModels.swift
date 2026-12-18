@@ -36,8 +36,17 @@ public struct ManifestSizes: Codable, Equatable, Sendable {
     public var themeLessonBytes: Int64
     /// Voice id to the bytes of the distinct recordings those lessons use.
     public var themeLessonAudioBytes: [String: Int64]
+    /// basics.json, kept with the indexes but not counted in `indexBytes`; 0 without Journey Basics.
+    public var basicsBytes: Int64
+    /// Voice id to the bytes of Journey Basics' recordings (already inside each voice's whole-course total).
+    public var basicsAudioBytes: [String: Int64]
 
-    public init(indexBytes: Int64, themeLessonBytes: Int64 = 0, themeLessonAudioBytes: [String: Int64] = [:]) {
+    public init(
+        indexBytes: Int64, themeLessonBytes: Int64 = 0, themeLessonAudioBytes: [String: Int64] = [:],
+        basicsBytes: Int64 = 0, basicsAudioBytes: [String: Int64] = [:]
+    ) {
+        self.basicsBytes = basicsBytes
+        self.basicsAudioBytes = basicsAudioBytes
         self.indexBytes = indexBytes
         self.themeLessonBytes = themeLessonBytes
         self.themeLessonAudioBytes = themeLessonAudioBytes
@@ -48,6 +57,8 @@ public struct ManifestSizes: Codable, Equatable, Sendable {
         indexBytes = try c.decodeIfPresent(Int64.self, forKey: .indexBytes) ?? 0
         themeLessonBytes = try c.decodeIfPresent(Int64.self, forKey: .themeLessonBytes) ?? 0
         themeLessonAudioBytes = try c.decodeIfPresent([String: Int64].self, forKey: .themeLessonAudioBytes) ?? [:]
+        basicsBytes = try c.decodeIfPresent(Int64.self, forKey: .basicsBytes) ?? 0
+        basicsAudioBytes = try c.decodeIfPresent([String: Int64].self, forKey: .basicsAudioBytes) ?? [:]
     }
 }
 
@@ -60,10 +71,12 @@ public struct CourseManifest: Codable, Equatable, Sendable {
     public var themeIndexPath: String?
     public var audioIndexPath: String?
     public var verbIndexPath: String?
+    /// basics.json (`BasicsArtifact`). Absent on a course without Journey Basics: no way in is shown.
+    public var basicsPath: String?
     /// Download sizes of the shared index files and theme lessons; nil in versions published before them.
     public var sizes: ManifestSizes?
 
-    public init(courseCode: String, version: Int, units: [ManifestRef], lexemeIndexPath: String, themeIndexPath: String? = nil, audioIndexPath: String? = nil, verbIndexPath: String? = nil, sizes: ManifestSizes? = nil) {
+    public init(courseCode: String, version: Int, units: [ManifestRef], lexemeIndexPath: String, themeIndexPath: String? = nil, audioIndexPath: String? = nil, verbIndexPath: String? = nil, basicsPath: String? = nil, sizes: ManifestSizes? = nil) {
         self.courseCode = courseCode
         self.version = version
         self.units = units
@@ -71,6 +84,7 @@ public struct CourseManifest: Codable, Equatable, Sendable {
         self.themeIndexPath = themeIndexPath
         self.audioIndexPath = audioIndexPath
         self.verbIndexPath = verbIndexPath
+        self.basicsPath = basicsPath
         self.sizes = sizes
     }
 }

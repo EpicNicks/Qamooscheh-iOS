@@ -39,9 +39,9 @@ public struct SelectionFiles: Equatable, Sendable {
     public var all: Set<String> { text.union(audio) }
 }
 
-/// Downloads a pinned course version to a ContentFileStore: always its base (the manifest, the four indexes and every
+/// Downloads a pinned course version to a ContentFileStore: always its base (the manifest, the indexes, Journey Basics and every
 /// unit JSON, so every unit's header can be drawn offline), then what a `DownloadSelection` asks for (skill files of
-/// some or all units, theme lessons for the whole course, and recordings in the ticked voices). Anything else is read
+/// some or all units, theme lessons for the whole course, and recordings in the ticked voices, Journey Basics' always among them). Anything else is read
 /// from the CDN when it is needed.
 ///
 /// The manifest is verified against the bootstrap hash; every other file is reached through its relative paths. The
@@ -224,7 +224,7 @@ public struct CourseDownloader: Sendable {
         try store.write(try JSONEncoder().encode(checkpoint), to: checkpointKey)
     }
 
-    /// What belongs to no unit, last: the theme lessons, their recordings and the whole-course phrase recordings.
+    /// What belongs to no unit, last: Journey Basics' recordings, the theme lessons with theirs, and the whole-course phrases.
     private func downloadCourseWide(
         selection: DownloadSelection, audioPlan: AudioPlan?, context: Context, _ tracker: Tracker, _ failures: Failures
     ) async throws {
@@ -233,8 +233,13 @@ public struct CourseDownloader: Sendable {
         if selection.text == .whole {
             _ = try await fetchAll(try lessons.map { try context.locate($0) }, tracker, failures)
         }
-        guard let audioPlan, audioPlan.whole else { return }
-        var paths: [String] = []
+        guard let audioPlan else { return }
+        // Journey Basics belongs to no unit: its recordings come with any choice of audio.
+        var paths = try await context.basicsRecordings(audioPlan.filter)
+        guard audioPlan.whole else {
+            _ = try await fetchAll(try uniquePaths(paths).map { try context.locate($0) }, tracker, failures)
+            return
+        }
         for path in lessons {
             let lesson = try await context.load(path, as: AudioSkill.self)
             paths += lesson.exerciseRecordings(audioPlan.filter)
@@ -358,7 +363,7 @@ public struct CourseDownloader: Sendable {
         }
 
         var indexPaths: [String] {
-            [manifest.lexemeIndexPath] + [manifest.themeIndexPath, manifest.audioIndexPath, manifest.verbIndexPath].compactMap { $0 }
+            [manifest.lexemeIndexPath] + [manifest.themeIndexPath, manifest.audioIndexPath, manifest.verbIndexPath, manifest.basicsPath].compactMap { $0 }
         }
 
         func baseTargets() throws -> [Target] {
@@ -368,6 +373,12 @@ public struct CourseDownloader: Sendable {
         func skillPaths(_ unit: ManifestRef) async throws -> [String] {
             let artifact = try await load(unit.path, as: UnitArtifact.self)
             return artifact.positions.flatMap { $0.skills.map { $0.path } }
+        }
+
+        /// Journey Basics' recordings; none for a version without it.
+        func basicsRecordings(_ filter: VoiceFilter) async throws -> [String] {
+            guard let path = manifest.basicsPath else { return [] }
+            return try await load(path, as: BasicsArtifact.self).recordings(filter)
         }
 
         func themeLessonPaths() async throws -> [String] {
@@ -392,6 +403,7 @@ public struct CourseDownloader: Sendable {
             if let path = manifest.audioIndexPath { audioIndex = try await load(path, as: AudioIndexArtifact.self) }
             // Versions without voices have one take per phrase, under any key.
             let filter = VoiceFilter(voices: selection.voices, courseHasVoices: !(audioIndex?.voices.isEmpty ?? true))
+            paths += try await basicsRecordings(filter)
             if selection.audio == .whole {
                 for phrase in audioIndex?.phrases ?? [] where filter.accepts(phrase.voice) { paths.append(phrase.path) }
                 var skills: [String] = []
@@ -449,6 +461,12 @@ public struct CourseDownloader: Sendable {
                         unitId: unit.id, voice: voice, total: paths.count, missing: paths.filter { !isStored($0) }.count))
                 }
             }
+            for voice in voices where manifest.basicsPath != nil {
+                let filter = VoiceFilter(voices: [voice], courseHasVoices: courseHasVoices)
+                let paths = uniquePaths(try await basicsRecordings(filter))
+                result.append(UnitRecordingCount(
+                    unitId: UnitRecordingCount.basics, voice: voice, total: paths.count, missing: paths.filter { !isStored($0) }.count))
+            }
             return result
         }
 
@@ -480,6 +498,12 @@ public struct CourseDownloader: Sendable {
             }
             for voice in voices {
                 let filter = VoiceFilter(voices: [voice], courseHasVoices: courseHasVoices)
+                if let path = manifest.basicsPath, let basics = stored(path, as: BasicsArtifact.self) {
+                    let recordings = uniquePaths(basics.recordings(filter))
+                    if !recordings.isEmpty {
+                        result.basicsAudioShare[voice] = Double(recordings.filter { isStored($0) }.count) / Double(recordings.count)
+                    }
+                }
                 let phrases = (audioIndex?.phrases ?? []).filter { filter.accepts($0.voice) }
                 guard !phrases.isEmpty else { continue }
                 let present = phrases.filter { isStored($0.path) }.count
@@ -756,6 +780,20 @@ private struct VoiceFilter: Sendable {
     func slow(_ map: SlowAudioMap?) -> [String] {
         guard let map else { return [] }
         return map.keys.sorted().filter { accepts($0) }.compactMap { map[$0] }.filter { !$0.isEmpty }
+    }
+}
+
+private extension BasicsArtifact {
+    /// Every recording its cards and questions play.
+    func recordings(_ filter: VoiceFilter) -> [String] {
+        var result: [String] = []
+        for lesson in lessons {
+            for card in lesson.cards {
+                for example in card.examples { result += filter.takes(example.audio) }
+            }
+            for question in lesson.questions { result += filter.takes(question.audio) }
+        }
+        return result
     }
 }
 

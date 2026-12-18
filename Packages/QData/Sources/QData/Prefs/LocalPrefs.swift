@@ -76,6 +76,8 @@ public struct LocalPrefs: Codable, Equatable, Sendable {
     /// Courses whose one-time "turn off vowel marks?" offer (Qamooscheh-Android#180) was answered, here or (as the
     /// server said) on another device.
     public var vowelMarksOfferAnswered: Set<String> = []
+    /// "Don't ask again" was ticked on the offer of Journey Basics after quitting a Parsle. This device only.
+    public var basicsOfferDismissed = false
 
     public init() {}
 
@@ -86,6 +88,8 @@ public struct LocalPrefs: Codable, Equatable, Sendable {
         merged.displayPrefsPending = current.displayPrefsPending
         merged.displayPrefsMigrated = current.displayPrefsMigrated
         merged.vowelMarksOfferAnswered = current.vowelMarksOfferAnswered
+        // Answered on the Journey, never in a lesson: the stored answer stands.
+        merged.basicsOfferDismissed = current.basicsOfferDismissed
         return merged
     }
 
@@ -100,6 +104,7 @@ public struct LocalPrefs: Codable, Equatable, Sendable {
         case reminderEnabled, reminderHour, reminderMinute
         case savedRemixContents, lessonRemixContents
         case displayPrefsPending, displayPrefsMigrated, vowelMarksOfferAnswered
+        case basicsOfferDismissed
     }
 
     public init(from decoder: Decoder) throws {
@@ -143,6 +148,7 @@ public struct LocalPrefs: Codable, Equatable, Sendable {
         displayPrefsPending = value(.displayPrefsPending, d.displayPrefsPending)
         displayPrefsMigrated = value(.displayPrefsMigrated, d.displayPrefsMigrated)
         vowelMarksOfferAnswered = value(.vowelMarksOfferAnswered, d.vowelMarksOfferAnswered)
+        basicsOfferDismissed = value(.basicsOfferDismissed, d.basicsOfferDismissed)
     }
 }
 

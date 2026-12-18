@@ -15,7 +15,7 @@ public struct DownloadSize: Equatable, Sendable {
 
 /// What of one version is already on the device, as far as the client can tell. Anything it can't tell counts as missing.
 public struct OnDeviceContent: Equatable, Sendable {
-    /// lexemes.json, themes.json, audio.json and verbs.json are all there.
+    /// lexemes.json, themes.json, audio.json, verbs.json and basics.json are all there.
     public var indexes: Bool
     /// Units (manifest ids) whose skill files are all there.
     public var unitText: Set<String>
@@ -25,11 +25,14 @@ public struct OnDeviceContent: Equatable, Sendable {
     public var unitAudio: [String: Set<String>]
     /// Voice id to the share (0...1) of that voice's recordings in audio.json that are there.
     public var voiceShare: [String: Double]
+    /// Voice id to the share (0...1) of Journey Basics' recordings in that voice that are there.
+    public var basicsAudioShare: [String: Double]
 
     public init(
         indexes: Bool = false, unitText: Set<String> = [], themeLessons: Bool = false,
-        unitAudio: [String: Set<String>] = [:], voiceShare: [String: Double] = [:]
+        unitAudio: [String: Set<String>] = [:], voiceShare: [String: Double] = [:], basicsAudioShare: [String: Double] = [:]
     ) {
+        self.basicsAudioShare = basicsAudioShare
         self.indexes = indexes
         self.unitText = unitText
         self.themeLessons = themeLessons
@@ -42,6 +45,9 @@ public struct OnDeviceContent: Equatable, Sendable {
 
 /// How many distinct recordings a unit's lessons play in one voice, and how many of them are not on the device.
 public struct UnitRecordingCount: Equatable, Sendable {
+    /// Stands in for a unit id in the count of Journey Basics' recordings, which belong to no unit.
+    public static let basics = "\u{0}basics"
+
     public var unitId: String
     public var voice: String
     public var total: Int
@@ -58,13 +64,13 @@ public struct UnitRecordingCount: Equatable, Sendable {
 /// The size beside each download choice (API_SPEC "Download sizes in the manifest"). Pure: never throws, and gives
 /// nil where a version has no sizes to go on.
 public enum DownloadSizes {
-    /// Course text for `scope`: indexBytes plus the window's units' bytes; Whole Course adds every unit and
+    /// Course text for `scope`: indexBytes and basicsBytes plus the window's units' bytes; Whole Course adds every unit and
     /// themeLessonBytes. Parts already on the device are left out. Nil when the manifest has no sizes.
     public static func text(
         manifest: CourseManifest, scope: DownloadScope, currentIndex: Int?, onDevice: OnDeviceContent = .nothing
     ) -> DownloadSize? {
         guard let sizes = manifest.sizes else { return nil }
-        var total: Int64 = onDevice.indexes ? 0 : sizes.indexBytes
+        var total: Int64 = onDevice.indexes ? 0 : sizes.indexBytes + sizes.basicsBytes
         let indices = DownloadWindow.unitIndices(scope: scope, currentIndex: currentIndex, unitCount: manifest.units.count)
         for index in indices {
             let unit = manifest.units[index]
@@ -76,7 +82,7 @@ public enum DownloadSizes {
         return DownloadSize(bytes: total)
     }
 
-    /// Course audio for `scope` in the ticked voices only: the window's units' audioBytes, or for Whole Course each
+    /// Course audio for `scope` in the ticked voices only: the window's units' audioBytes plus Journey Basics', or for Whole Course each
     /// ticked voice's audio.json total. Recordings already on the device are left out where that is known. A version
     /// without per-unit sizes gets an estimate: the voice's total times the window's share of units. Nil when there is
     /// nothing to go on.
@@ -127,6 +133,14 @@ public enum DownloadSizes {
                     }
                     total += bytes
                 }
+                // Journey Basics' recordings come whatever the window.
+                let basics = manifest.sizes?.basicsAudioBytes[voice] ?? 0
+                var missing = 1 - min(1, max(0, onDevice.basicsAudioShare[voice] ?? 0))
+                if let count = counts["\(UnitRecordingCount.basics)\u{0}\(voice)"], count.total > 0 {
+                    missing = Double(count.missing) / Double(count.total)
+                }
+                if basics > 0 && missing > 0 && missing < 1 { approximate = true }
+                total += Int64((Double(basics) * missing).rounded())
             }
             return DownloadSize(bytes: total, approximate: approximate)
         }

@@ -334,7 +334,7 @@ private struct JourneyPoseObserver<Content: View>: View {
 }
 
 /// A placed vine, drawn through the `ParsleyArt` environment value.
-private struct VineView: View {
+struct VineView: View {
     let vine: PlacedVine
 
     @Environment(\.parsleyArt) private var art

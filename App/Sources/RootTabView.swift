@@ -96,6 +96,15 @@ struct RootTabView: View {
         .onReceive(NotificationCenter.default.publisher(for: LessonSubmitRefresh.notification)) { _ in
             Task { await shell.refresh() }
         }
+        .onReceive(NotificationCenter.default.publisher(for: BasicsRefresh.notification)) { _ in
+            Task {
+                await shell.refresh()
+                await shell.leagues.refresh()
+            }
+        }
+        .onChange(of: connectivity.isOnline) { _, online in
+            if online, let basics = app?.basics { Task { await basics.flush() } }
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
                 Task { await shell.refresh() }
