@@ -18,6 +18,21 @@ final class BasicsTests: XCTestCase {
         XCTAssertNil(basicsLessonAfter("c", in: lessons, statuses: [:]), "never back to an earlier lesson")
     }
 
+    func testBasicsIsFinishedByTheCompletionThatLeavesEveryLessonCompletedOnce() {
+        XCTAssertTrue(finishesBasics(lessons, statuses: ["a": .completed, "b": .completed], key: "c"))
+        XCTAssertFalse(finishesBasics(lessons, statuses: ["a": .completed], key: "c"), "one still to do")
+        XCTAssertFalse(finishesBasics(lessons, statuses: ["a": .completed, "b": .skipped], key: "c"), "a skip doesn't count")
+        XCTAssertTrue(finishesBasics(lessons, statuses: ["a": .completed, "b": .completed, "c": .skipped], key: "c"), "completing a skipped one can finish")
+        XCTAssertFalse(finishesBasics(lessons, statuses: ["a": .completed, "b": .completed, "c": .completed], key: "b"), "a replay after finishing doesn't")
+    }
+
+    func testACardsLearnMoreTextIsDecodedAndOptional() throws {
+        let with = try JSONDecoder().decode(BasicsCard.self, from: Data(#"{"text":"t","examples":[],"more":"Why?"}"#.utf8))
+        XCTAssertEqual(with.more, "Why?")
+        let without = try JSONDecoder().decode(BasicsCard.self, from: Data(#"{"text":"t"}"#.utf8))
+        XCTAssertNil(without.more)
+    }
+
     private func unit(_ key: String, _ skills: [String]) -> PathUnitInput {
         PathUnitInput(
             unitKey: key, title: key,
