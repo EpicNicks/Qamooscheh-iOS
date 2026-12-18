@@ -17,6 +17,7 @@ struct BasicsLessonActions {
     var onExit: () -> Void = {}
     var onNextLesson: () -> Void = {}
     var onOpenGuide: () -> Void = {}
+    var onBackToJourney: () -> Void = {}
 }
 
 /// Runs one lesson over the Learn tab. "Next lesson" goes through `onNextLesson`, which shows it in this one's place.
@@ -26,7 +27,11 @@ struct BasicsLessonScreen: View {
     let glossary: Glossary
     let onNextLesson: (String) -> Void
     let onExit: () -> Void
+    /// Closes the lesson and the Basics list, back to the Journey: the closing screen's way out.
+    let onBackToJourney: () -> Void
     @State private var run: BasicsRun?
+    /// Whether completing this lesson finishes Basics, decided when it opens: the completion itself changes the statuses.
+    @State private var endsBasics: Bool?
     @State private var result: BasicsResult?
     @State private var showingGuide = false
     @Environment(\.colorScheme) private var colorScheme
@@ -62,6 +67,7 @@ struct BasicsLessonScreen: View {
             if let lesson = content.lessons.first(where: { $0.key == lessonKey }) {
                 let next = basicsLessonAfter(lessonKey, in: content.lessons, statuses: statuses)?.key
                 let playing = run ?? BasicsRun(lesson: lesson)
+                let ends = endsBasics ?? finishesBasics(content.lessons, statuses: statuses, key: lessonKey)
                 BasicsLessonContent(
                     run: playing,
                     result: result,
@@ -84,9 +90,17 @@ struct BasicsLessonScreen: View {
                         onPlay: { model.play($0) },
                         onExit: onExit,
                         onNextLesson: { leave(to: next) },
-                        onOpenGuide: { showingGuide = true }))
+                        onOpenGuide: { showingGuide = true },
+                        onBackToJourney: {
+                            model.stopPlaying()
+                            onBackToJourney()
+                        }),
+                    endsBasics: ends)
                     // The first sight of the lesson starts it, so its options keep their order.
-                    .onAppear { if run == nil { run = playing } }
+                    .onAppear {
+                        if run == nil { run = playing }
+                        if endsBasics == nil { endsBasics = ends }
+                    }
             } else {
                 BasicsLessonUnavailable(message: "This lesson doesn't exist.", onExit: onExit)
             }
@@ -135,12 +149,16 @@ struct BasicsLessonContent: View {
     /// The glossary page that says more.
     let guideTitle: String?
     var actions = BasicsLessonActions()
+    /// Completing this lesson leaves every lesson completed: it ends on the closing screen.
+    var endsBasics = false
+    /// For the showcase: the "Learn more" text starts unfolded.
+    var moreOpen = false
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         let p = colorScheme == .dark ? AppPalette.dark : AppPalette.light
         Group {
-            if run.finished { finished(p) } else { playing(p) }
+            if run.finished && endsBasics { allDone(p) } else if run.finished { finished(p) } else { playing(p) }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(argb: p.bg).ignoresSafeArea())
@@ -193,7 +211,8 @@ struct BasicsLessonContent: View {
                 BasicsScriptText(show: example.show, highlight: example.highlight, size: 40, palette: p)
                 VStack(alignment: .leading, spacing: 2) {
                     if let romanization = example.romanization {
-                        Text(romanization).font(.system(size: 17, weight: .semibold)).foregroundColor(Color(argb: p.text))
+                        // Italic, so a macron (ī) can't be read as a Persian mark (ledger `basics-romanization-face`).
+                        Text(romanization).font(.system(size: 17, weight: .semibold)).italic().foregroundColor(Color(argb: p.text))
                     }
                     if let meaning = example.meaning {
                         Text(meaning).font(.system(size: 15)).foregroundColor(Color(argb: p.textMuted))
@@ -206,6 +225,9 @@ struct BasicsLessonContent: View {
             .padding(.vertical, Spacing.standard.s2)
             .background(shape.fill(Color(argb: p.surface)))
             .overlay(shape.strokeBorder(Color(argb: p.border), lineWidth: 1))
+        }
+        if let more = card.more {
+            BasicsLearnMore(text: more, palette: p, open: moreOpen)
         }
     }
 
@@ -312,6 +334,27 @@ struct BasicsLessonContent: View {
         }
     }
 
+    /// The closing screen, once, on the completion that leaves every lesson completed (ledger `basics-finish-screen`).
+    private func allDone(_ p: AppPalette) -> some View {
+        VStack(spacing: Spacing.standard.s3) {
+            BasicsFinished(title: "You've finished the basics!", result: result, palette: p) {
+                Text("Well done. You can read the script now, letters, vowel marks and all. That's a real step, and it will make every Parsle easier.")
+                    .font(.system(size: 16))
+                    .foregroundColor(Color(argb: p.text))
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("Head back to the Journey and keep going. Basics stays here whenever you'd like to go over a letter or a mark again.")
+                    .font(.system(size: 16))
+                    .foregroundColor(Color(argb: p.textMuted))
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.bottom, Spacing.standard.s2)
+                PathPopupButton(text: "Back to the Journey", kind: .primary, palette: p, action: actions.onBackToJourney)
+                PathPopupButton(text: "All lessons", kind: .secondary, palette: p, action: actions.onExit)
+            }
+        }
+    }
+
     private func announce(_ text: String) {
         AccessibilityNotification.Announcement(text).post()
     }
@@ -353,6 +396,45 @@ struct BasicsTopBar: View {
         }
         .padding(.horizontal, Spacing.standard.s2)
         .padding(.vertical, Spacing.standard.s1)
+    }
+}
+
+/// A card's longer explanation, folded until asked for (ledger `basics-learn-more`).
+struct BasicsLearnMore: View {
+    let text: String
+    let palette: AppPalette
+    @State private var open: Bool
+
+    init(text: String, palette: AppPalette, open: Bool = false) {
+        self.text = text
+        self.palette = palette
+        _open = State(initialValue: open)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Spacing.standard.s2) {
+            Button(action: { open.toggle() }) {
+                Text(open ? "Show less" : "Learn more")
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundColor(Color(argb: palette.primary))
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(open ? "Expanded" : "Collapsed")
+            if open {
+                let shape = RoundedRectangle(cornerRadius: Radii.standard.md, style: .continuous)
+                Text(text)
+                    .font(.system(size: 17))
+                    .lineSpacing(4)
+                    .foregroundColor(Color(argb: palette.text))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(Spacing.standard.s3)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(shape.fill(Color(argb: palette.successBg)))
+                    .overlay(shape.strokeBorder(Color(argb: palette.primary), lineWidth: 1))
+            }
+        }
     }
 }
 

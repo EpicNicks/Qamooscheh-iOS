@@ -69,7 +69,11 @@ public struct LearnTab: View {
                 } else {
                     BasicsLessonScreen(
                         model: basics, lessonKey: target.key, glossary: glossary,
-                        onNextLesson: { basicsLesson?.key = $0 }, onExit: { basicsLesson = nil })
+                        onNextLesson: { basicsLesson?.key = $0 }, onExit: { basicsLesson = nil },
+                        onBackToJourney: {
+                            basicsLesson = nil
+                            slide(toBasics: false)
+                        })
                         // A new lesson is a new screen; the cover itself stays up.
                         .id(target.key)
                 }

@@ -30,6 +30,12 @@ public func basicsLessonAfter(_ key: String, in lessons: [BasicsLesson], statuse
     return nextBasicsLesson(Array(lessons[(index + 1)...]), statuses: statuses)
 }
 
+/// Whether completing `key` finishes Basics: every lesson is then completed (a skip doesn't count) and this one wasn't
+/// already, so the closing screen shows once, on the completion that finishes the set (ledger `basics-finish-screen`).
+public func finishesBasics(_ lessons: [BasicsLesson], statuses: [String: BasicsStatus], key: String) -> Bool {
+    statuses[key] != .completed && lessons.allSatisfy { $0.key == key || statuses[$0.key] == .completed }
+}
+
 /// Whether quitting `quitSkillKey` partway should ask about Journey Basics: only in the Journey's first unit, only for a
 /// learner who hasn't finished or skipped any of it yet, and never after "Don't ask again" (`dismissed`).
 public func offersBasics(quitSkillKey: String, units: [PathUnit], statuses: [String: BasicsStatus], dismissed: Bool) -> Bool {

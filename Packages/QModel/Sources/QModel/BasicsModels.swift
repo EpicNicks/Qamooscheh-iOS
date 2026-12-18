@@ -71,16 +71,20 @@ public struct BasicsGlyph: Codable, Equatable, Sendable {
 public struct BasicsCard: Codable, Equatable, Sendable {
     public var text: String
     public var examples: [BasicsExample]
+    /// The longer text behind the card's "Learn more" button; no button without it.
+    public var more: String?
 
-    public init(text: String, examples: [BasicsExample] = []) {
+    public init(text: String, examples: [BasicsExample] = [], more: String? = nil) {
         self.text = text
         self.examples = examples
+        self.more = more
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         text = try c.decode(String.self, forKey: .text)
         examples = try c.decodeIfPresent([BasicsExample].self, forKey: .examples) ?? []
+        more = try c.decodeIfPresent(String.self, forKey: .more)
     }
 }
 
