@@ -139,23 +139,35 @@ func leafLabelOffset(open: Bool, nodeHeight: CGFloat) -> CGFloat {
 }
 
 /// A node's title on a plate, so it stays legible over a leaf. Its width is at most what the node proposes. `check`
-/// draws a done mark in that colour on its bottom corner; `badge` sits over its top corner.
+/// draws a done mark in that colour on its bottom corner; `badge` sits over its top corner. `subtitle` is a smaller,
+/// muted line under the title.
 struct TitlePlate<Badge: View>: View {
     let text: String
     let color: UInt32
     let check: UInt32?
     let palette: AppPalette
     let badge: Badge
+    var subtitle: String? = nil
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Radii.standard.md)
-        Text(text)
-            .font(.system(size: 12, weight: .semibold))
-            .lineSpacing(2)
-            .foregroundColor(Color(argb: color))
-            .multilineTextAlignment(.center)
-            .lineLimit(3)
-            .truncationMode(.tail)
+        VStack(spacing: 0) {
+            Text(text)
+                .font(.system(size: 12, weight: .semibold))
+                .lineSpacing(2)
+                .foregroundColor(Color(argb: color))
+                .multilineTextAlignment(.center)
+                .lineLimit(3)
+                .truncationMode(.tail)
+            if let subtitle = subtitle {
+                Text(subtitle)
+                    .font(.system(size: 11))
+                    .foregroundColor(Color(argb: palette.textMuted))
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .truncationMode(.tail)
+            }
+        }
             .padding(.horizontal, 6)
             .padding(.vertical, 4)
             .background(shape.fill(Color(argb: palette.surface).opacity(0.94)))
@@ -175,8 +187,8 @@ struct TitlePlate<Badge: View>: View {
 }
 
 extension TitlePlate where Badge == EmptyView {
-    init(text: String, color: UInt32, check: UInt32?, palette: AppPalette) {
-        self.init(text: text, color: color, check: check, palette: palette, badge: EmptyView())
+    init(text: String, color: UInt32, check: UInt32?, palette: AppPalette, subtitle: String? = nil) {
+        self.init(text: text, color: color, check: check, palette: palette, badge: EmptyView(), subtitle: subtitle)
     }
 }
 
@@ -192,22 +204,23 @@ struct SkillLeafView: View {
     let centreX: CGFloat
     let centreY: CGFloat
     var stowed: Bool = false
+    var kind: LeafKind = .parsle
 
     @Environment(\.parsleyArt) private var art
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let unit = height / LeafArtboard.height
+        let unit = height / kind.height
         let closedness: CGFloat = pose == .closed ? 1 : 0
         // Android's tween(900) eases with FastOutSlowIn.
         let animation: Animation? = reduceMotion ? nil : .timingCurve(0.4, 0, 0.2, 1, duration: 0.9)
-        art.leaf(pose: pose)
+        art.leaf(pose: pose, kind: kind)
             .frame(width: unit * LeafArtboard.size, height: unit * LeafArtboard.size)
             .saturation(stowed ? 0 : 1)
             .compositingGroup()
             .opacity(stowed ? 0.6 : 1)
             .animation(animation) { content in
-                content.modifier(LeafFocus(closedness: closedness, unit: unit, centreX: centreX, centreY: centreY))
+                content.modifier(LeafFocus(closedness: closedness, unit: unit, centreX: centreX, centreY: centreY, kind: kind))
             }
             .allowsHitTesting(false)
             .accessibilityHidden(true)
@@ -221,6 +234,7 @@ struct LeafFocus: ViewModifier, Animatable {
     let unit: CGFloat
     let centreX: CGFloat
     let centreY: CGFloat
+    var kind: LeafKind = .parsle
 
     var animatableData: CGFloat {
         get { closedness }
@@ -228,8 +242,8 @@ struct LeafFocus: ViewModifier, Animatable {
     }
 
     /// The artboard y that sits on the node's centre.
-    static func focus(_ closedness: CGFloat) -> CGFloat {
-        LeafArtboard.leafCentreY + (LeafArtboard.budCentreY - LeafArtboard.leafCentreY) * closedness
+    static func focus(_ closedness: CGFloat, kind: LeafKind = .parsle) -> CGFloat {
+        kind.leafCentreY + (LeafArtboard.budCentreY - kind.leafCentreY) * closedness
     }
 
     static func scale(_ closedness: CGFloat) -> CGFloat {
@@ -237,7 +251,7 @@ struct LeafFocus: ViewModifier, Animatable {
     }
 
     func body(content: Content) -> some View {
-        let focus = Self.focus(closedness)
+        let focus = Self.focus(closedness, kind: kind)
         content
             .scaleEffect(
                 Self.scale(closedness),

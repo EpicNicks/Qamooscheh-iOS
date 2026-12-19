@@ -8,13 +8,13 @@ import AppKit
 #if canImport(RiveRuntime)
 import RiveRuntime
 
-/// The two Rive files, loaded once and shared by every view. Falls back to `StaticParsleyArt` if the runtime or a file
+/// The Rive files, loaded once and shared by every view. Falls back to `StaticParsleyArt` if the runtime or a file
 /// can't be loaded.
 @MainActor
 final class RiveParsleyFiles: ObservableObject {
     enum LoadState {
         case loading
-        case loaded(leaf: File, vine: File)
+        case loaded(leaf: File, babyLeaf: File, vine: File)
         case failed
     }
 
@@ -26,9 +26,9 @@ final class RiveParsleyFiles: ObservableObject {
     var art: any ParsleyArt {
         switch state {
         case .loading:
-            return RiveParsleyArt(leafFile: nil, vineFile: nil)
-        case .loaded(let leaf, let vine):
-            return RiveParsleyArt(leafFile: leaf, vineFile: vine)
+            return RiveParsleyArt(leafFile: nil, babyLeafFile: nil, vineFile: nil)
+        case .loaded(let leaf, let babyLeaf, let vine):
+            return RiveParsleyArt(leafFile: leaf, babyLeafFile: babyLeaf, vineFile: vine)
         case .failed:
             return StaticParsleyArt()
         }
@@ -40,8 +40,9 @@ final class RiveParsleyFiles: ObservableObject {
         do {
             let worker = try await Worker()
             let leaf = try await File(source: .data(try Self.data(ParsleyRive.leafFile)), worker: worker)
+            let babyLeaf = try await File(source: .data(try Self.data(ParsleyRive.babyLeafFile)), worker: worker)
             let vine = try await File(source: .data(try Self.data(ParsleyRive.vineFile)), worker: worker)
-            state = .loaded(leaf: leaf, vine: vine)
+            state = .loaded(leaf: leaf, babyLeaf: babyLeaf, vine: vine)
         } catch {
             state = .failed
         }
@@ -66,7 +67,7 @@ private struct RiveParsleyArtModifier: ViewModifier {
 }
 
 extension View {
-    /// Draws the parsley inside this view with Rive, from the `parsley-leaf` and `parsley-vine` projects.
+    /// Draws the parsley inside this view with Rive, from the `parsley-leaf`, `parsley-leaf-baby` and `parsley-vine` projects.
     @MainActor func riveParsleyArt() -> some View {
         modifier(RiveParsleyArtModifier(files: RiveParsleyFiles.shared))
     }
@@ -75,10 +76,12 @@ extension View {
 /// The road's parsley drawn by Rive. A nil file is still loading and draws nothing.
 struct RiveParsleyArt: ParsleyArt {
     let leafFile: File?
+    /// The simplified leaf of Journey Basics: the same view model as `leafFile`.
+    let babyLeafFile: File?
     let vineFile: File?
 
-    @MainActor func leaf(pose: LeafPose) -> AnyView {
-        guard let file = leafFile else { return AnyView(EmptyView()) }
+    @MainActor func leaf(pose: LeafPose, kind: LeafKind) -> AnyView {
+        guard let file = kind == .basics ? babyLeafFile : leafFile else { return AnyView(EmptyView()) }
         return AnyView(
             NearScreen {
                 RivePlaying(file: file, role: .leaf, resting: pose == .closed, finished: pose == .open)

@@ -33,20 +33,37 @@ enum LeafArtboard {
     static let budCentreY: CGFloat = 135
 }
 
+/// Which leaf: a Parsle's, or the simplified baby leaf (the `parsley-leaf-baby` project) that marks Journey Basics, a
+/// section of short lessons rather than one lesson (Qamooscheh-Android#194).
+enum LeafKind: Equatable, CaseIterable, Sendable {
+    case parsle, basics
+
+    /// The share of the artboard a node's height covers, and the point of the open leaf that sits on the node's centre.
+    /// `leafTopY` is the open leaf's top, where a vine reaching it ends.
+    var height: CGFloat { self == .parsle ? LeafArtboard.height : 272 }
+    var leafCentreY: CGFloat { self == .parsle ? LeafArtboard.leafCentreY : 200 }
+    var leafTopY: CGFloat { self == .parsle ? 112 : 108 }
+}
+
 /// Draws the road's parsley. The Rive renderer is installed with `riveParsleyArt()`; `StaticParsleyArt` stands in where
 /// the native runtime isn't available (unit tests, previews, a device where it fails to start).
 protocol ParsleyArt: Sendable {
-    /// Fills a square box covering the whole leaf artboard.
-    @MainActor func leaf(pose: LeafPose) -> AnyView
+    /// Fills a square box covering the whole leaf artboard. The baby leaf (`LeafKind.basics`) has the same box and bud.
+    @MainActor func leaf(pose: LeafPose, kind: LeafKind) -> AnyView
 
     @MainActor func vine(pose: VinePose, shape: VineShape) -> AnyView
+}
+
+extension ParsleyArt {
+    /// A Parsle's leaf.
+    @MainActor func leaf(pose: LeafPose) -> AnyView { leaf(pose: pose, kind: .parsle) }
 }
 
 let parsleyLeafGreen = Color(red: 0x5C / 255.0, green: 0x8E / 255.0, blue: 0x37 / 255.0)
 
 /// Flat shapes in the same places as the Rive art, with nothing moving.
 struct StaticParsleyArt: ParsleyArt {
-    @MainActor func leaf(pose: LeafPose) -> AnyView {
+    @MainActor func leaf(pose: LeafPose, kind: LeafKind) -> AnyView {
         AnyView(
             Canvas { context, size in
                 let unit = size.width / LeafArtboard.size
@@ -55,6 +72,13 @@ struct StaticParsleyArt: ParsleyArt {
                     let centre = CGPoint(x: LeafArtboard.stemX * unit, y: LeafArtboard.budCentreY * unit)
                     let rect = CGRect(x: centre.x - radius, y: centre.y - radius, width: radius * 2, height: radius * 2)
                     context.fill(Path(ellipseIn: rect), with: .color(parsleyLeafGreen))
+                } else if kind == .basics {
+                    // The baby leaf, roughly: a broad top tapering to a short lobe.
+                    var outline = Path()
+                    let points: [(CGFloat, CGFloat)] = [(200, 108), (312, 200), (240, 230), (200, 292), (160, 230), (85, 200)]
+                    outline.addLines(points.map { CGPoint(x: $0.0 * unit, y: $0.1 * unit) })
+                    outline.closeSubpath()
+                    context.fill(outline, with: .color(parsleyLeafGreen))
                 } else {
                     let rect = CGRect(x: 115 * unit, y: 112 * unit, width: 170 * unit, height: 240 * unit)
                     context.fill(Path(ellipseIn: rect), with: .color(parsleyLeafGreen))
@@ -101,6 +125,7 @@ extension EnvironmentValues {
 /// The Rive files' names, values and steps.
 enum ParsleyRive {
     static let leafFile = "parsley_leaf"
+    static let babyLeafFile = "parsley_leaf_baby"
     static let vineFile = "parsley_vine"
 
     /// One point per this many vine artboard units: a stem about 4pt wide.

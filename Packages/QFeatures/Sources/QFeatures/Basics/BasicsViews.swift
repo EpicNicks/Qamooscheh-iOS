@@ -27,11 +27,13 @@ public struct PathBasicsEntrance {
     }
 }
 
-private let entranceHeight: CGFloat = 96
-private let entranceVineY: CGFloat = 44
+/// Above the leaf, room for its stem; below it, a stretch of vine before the first lesson.
+private let entranceLeafTop: CGFloat = 24
+private let entranceVineBelowLeaf: CGFloat = 20
 
-/// A side node at the very start of the Journey, on a vine that runs off the left of the screen, where the Basics lie,
-/// and down to the first lesson. `offscreen` is how far this column's edge is from the screen's.
+/// The way into Journey Basics: an open baby leaf at the very start of the Journey, over the first lesson, where the
+/// vine forks (Android BasicsEntrance, #192 and #194). One arm runs off the left of the screen, where the Basics lie,
+/// and the other down to the first lesson. `offscreen` is how far this column's edge is from the screen's.
 struct BasicsEntranceView: View {
     let entrance: PathBasicsEntrance
     let road: UnitRoad
@@ -40,53 +42,52 @@ struct BasicsEntranceView: View {
     let offscreen: CGFloat
     let palette: AppPalette
 
+    private var size: CGFloat { theme.nodeSizeFor(compact: compact) }
+    private var leafHeight: CGFloat { skillNodeHeight(size) }
+    private var height: CGFloat { entranceLeafTop + leafHeight + entranceVineBelowLeaf }
+    private var leafY: CGFloat { entranceLeafTop + leafHeight / 2 }
+
     var body: some View {
         GeometryReader { proxy in
+            let turn = turnX(width: proxy.size.width)
             ZStack(alignment: .topLeading) {
-                ForEach(vines(width: proxy.size.width)) { VineView(vine: $0) }
-                button.offset(x: Spacing.standard.s3, y: entranceVineY - 34)
+                // Both arms start under the middle of the leaf, so it sits where they part.
+                ForEach(vines(turn: turn)) { VineView(vine: $0) }
+                // The simplified leaf: a section of short lessons, not a Parsle.
+                SkillLeafView(pose: .open, height: leafHeight, centreX: turn, centreY: leafY, kind: .basics)
+                button.offset(x: turn - size / 2, y: entranceLeafTop)
             }
-            .frame(width: proxy.size.width, height: entranceHeight, alignment: .topLeading)
+            .frame(width: proxy.size.width, height: height, alignment: .topLeading)
             .environment(\.layoutDirection, .leftToRight)
         }
-        .frame(height: entranceHeight)
+        .frame(height: height)
     }
 
-    private func vines(width: CGFloat) -> [PlacedVine] {
-        let first = road.layout.nodes.first
-        let turn = width * CGFloat((first?.x ?? road.config.logicalWidth / 2) / road.config.logicalWidth)
-        let leafTop = first.map { CGFloat($0.y) - skillNodeHeight(theme.nodeSizeFor(compact: compact)) / 2 + vineEndTuck } ?? 0
+    /// Over the first lesson, clamped like the road's nodes so the two line up on a narrow phone too.
+    private func turnX(width: CGFloat) -> CGFloat {
+        let logicalX = road.layout.nodes.first?.x ?? road.config.logicalWidth / 2
+        let centre = width * CGFloat(logicalX / road.config.logicalWidth)
+        return min(max(centre - size / 2, 0), max(width - size, 0)) + size / 2
+    }
+
+    private func vines(turn: CGFloat) -> [PlacedVine] {
+        let firstTop = road.layout.nodes.first.map { CGFloat($0.y) - leafHeight / 2 } ?? 0
         return [
-            PlacedVine(id: "basics:side", pose: .grown, shape: .side(fromX: turn, toX: -offscreen - 8, y: entranceVineY)),
+            PlacedVine(id: "basics:side", pose: .grown, shape: .side(fromX: turn, toX: -offscreen - 8, y: leafY)),
             PlacedVine(id: "basics:down", pose: .grown, shape: .down(
-                x: turn, y: entranceVineY, length: max(0, entranceHeight - entranceVineY + leafTop), endOffsetX: 0)),
+                x: turn, y: leafY, length: max(0, height - leafY + firstTop + vineEndTuck), endOffsetX: 0)),
         ]
     }
 
     private var button: some View {
-        let shape = RoundedRectangle(cornerRadius: Radii.standard.md, style: .continuous)
-        return Button(action: entrance.onOpen) {
-            HStack(spacing: Spacing.standard.s3) {
-                Text("ا ب")
-                    .font(ScriptFonts().font(.persian, size: 24, weight: .bold))
-                    .foregroundColor(Color(argb: palette.primary))
-                    .directionalText(rtl: true)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text("Journey Basics")
-                        .font(.system(size: 15, weight: .bold))
-                        .foregroundColor(Color(argb: palette.text))
-                    Text(entrance.hint)
-                        .font(.system(size: 13))
-                        .foregroundColor(Color(argb: palette.textMuted))
-                }
-            }
-            .padding(.horizontal, Spacing.standard.s3)
-            .padding(.vertical, Spacing.standard.s2)
-            .frame(minHeight: 68)
-            .background(shape.fill(Color(argb: palette.surface)))
-            .overlay(shape.strokeBorder(Color(argb: palette.primary), lineWidth: 2))
-            .contentShape(shape)
+        Button(action: entrance.onOpen) {
+            // On the middle of the leaf, its widest part.
+            TitlePlate(
+                text: "Journey Basics", color: palette.text, check: entrance.hint == basicsAllDone ? palette.primary : nil,
+                palette: palette, subtitle: entrance.hint)
+                .frame(maxWidth: size)
+                .frame(width: size, height: leafHeight)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
@@ -103,7 +104,7 @@ struct BasicsListActions {
     var onOpenDrawing: (String) -> Void = { _ in }
 }
 
-/// Every lesson in order, none of them locked and each one skippable on the spot.
+/// Every lesson in order, none of them locked and each one skippable on the spot, grown as a vine of baby leaves.
 struct BasicsListView: View {
     /// The glossary's letters page, offered to a learner in a hurry.
     static let lettersPage = "abjad"
@@ -161,17 +162,7 @@ struct BasicsListView: View {
                 }
                 .buttonStyle(.plain)
             }
-            let next = nextBasicsLesson(content.lessons, statuses: statuses)?.key
-            ForEach(Array(content.lessons.enumerated()), id: \.element.key) { index, lesson in
-                BasicsRow(
-                    number: index + 1, lesson: lesson, status: statuses[lesson.key], upNext: next == lesson.key, palette: p,
-                    onOpen: { actions.onOpenLesson(lesson.key) }, onSkip: { actions.onSkip(lesson.key) })
-                ForEach(lesson.drawings, id: \.key) { drawing in
-                    BasicsDrawingRow(
-                        title: drawing.title, done: statuses[drawing.key] == .completed, palette: p,
-                        onOpen: { actions.onOpenDrawing(drawing.key) })
-                }
-            }
+            BasicsRoadView(lessons: content.lessons, statuses: statuses, palette: p, actions: actions)
         }
     }
 
@@ -180,112 +171,182 @@ struct BasicsListView: View {
     }
 }
 
-private struct BasicsRow: View {
-    let number: Int
-    let lesson: BasicsLesson
-    let status: BasicsStatus?
-    let upNext: Bool
-    let palette: AppPalette
-    let onOpen: () -> Void
-    let onSkip: () -> Void
+/// The widest a lesson's leaf gets; a narrow phone's is smaller. A drawing's is this share of it.
+private let basicsMaxLessonWidth: CGFloat = 120
+private let basicsDrawingScale: CGFloat = 0.8
 
-    private var label: String? {
-        switch status {
-        case .completed: return "Done"
-        case .skipped: return "Skipped"
-        case nil: return upNext ? "Up next" : nil
-        }
+/// From one lesson's centre to the next, as a share of the lesson's width: room in between for a drawing.
+private let basicsPitch: CGFloat = 1.25
+
+/// Between a lesson's leaf and a drawing's beside the vine.
+private let basicsDrawingGap: CGFloat = 8
+
+/// How far above its centre the open baby leaf of node width `width` begins. Its leaf is scaled for a node's height,
+/// as on the Journey, though it fills less of it.
+private func basicsLeafTop(_ width: CGFloat) -> CGFloat {
+    skillNodeHeight(width) * (LeafKind.basics.leafCentreY - LeafKind.basics.leafTopY) / LeafKind.basics.height
+}
+
+/// Where Journey Basics' leaves and vines go at a real width (Android BasicsRoad), kept apart from the views.
+struct BasicsRoadPlacement {
+    /// A drawing, in the gap below the lesson it hangs off.
+    struct Drawing: Equatable {
+        let drawing: BasicsDrawing
+        let lessonIndex: Int
+        let left: Bool
     }
 
-    var body: some View {
-        let completed = status == .completed
-        let shape = RoundedRectangle(cornerRadius: Radii.standard.md, style: .continuous)
-        HStack(spacing: Spacing.standard.s2) {
-            Text(completed ? "✓" : "\(number)")
-                .font(.system(size: 13, weight: .bold))
-                .foregroundColor(Color(argb: completed ? palette.primaryContrast : upNext ? palette.primary : palette.textMuted))
-                .frame(width: 32, height: 32)
-                .background(Circle().fill(Color(argb: completed ? palette.primary : palette.surface)))
-                .overlay(Circle().strokeBorder(Color(argb: completed || upNext ? palette.primary : palette.border), lineWidth: 2))
-                .accessibilityHidden(true)
-            Button(action: onOpen) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(lesson.title)
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundColor(Color(argb: palette.text))
-                        .multilineTextAlignment(.leading)
-                    if let label = label {
-                        Text(label)
-                            .font(.system(size: 13))
-                            .foregroundColor(Color(argb: upNext ? palette.primary : palette.textMuted))
-                    }
-                }
-                .padding(.horizontal, Spacing.standard.s3)
-                .padding(.vertical, Spacing.standard.s2)
-                .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-                .background(shape.fill(Color(argb: palette.surface)))
-                .overlay(shape.strokeBorder(Color(argb: upNext ? palette.primary : palette.border), lineWidth: upNext ? 2 : 1))
-                .contentShape(shape)
+    let lessons: [BasicsLesson]
+    let width: CGFloat
+
+    var lessonWidth: CGFloat { min(basicsMaxLessonWidth, width * 0.36) }
+    var drawingWidth: CGFloat { lessonWidth * basicsDrawingScale }
+    var pitch: CGFloat { lessonWidth * basicsPitch }
+    var centre: CGFloat { width / 2 }
+
+    /// Drawings on alternating sides; a second drawing of one lesson goes on the other side, level with the first.
+    var drawings: [Drawing] {
+        var result: [Drawing] = []
+        var left = true
+        for (index, lesson) in lessons.enumerated() {
+            for (j, drawing) in lesson.drawings.enumerated() {
+                result.append(Drawing(drawing: drawing, lessonIndex: index, left: j % 2 == 0 ? left : !left))
             }
-            .buttonStyle(.plain)
-            .accessibilityElement(children: .combine)
-            if status == nil {
-                Button(action: onSkip) {
-                    Text("Skip")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundColor(Color(argb: palette.textMuted))
-                        .frame(minWidth: 44, minHeight: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Skip \(lesson.title)")
-            }
+            if !lesson.drawings.isEmpty { left.toggle() }
         }
+        return result
+    }
+
+    var height: CGFloat {
+        pitch * CGFloat(lessons.count) + ((lessons.last?.drawings.isEmpty ?? true) ? 0 : pitch / 2)
+    }
+
+    func lessonY(_ index: Int) -> CGFloat { pitch / 2 + pitch * CGFloat(index) }
+
+    /// Clear of the lesson's leaf, and kept on screen.
+    func drawingX(_ placed: Drawing) -> CGFloat {
+        let offset = min((lessonWidth + drawingWidth) / 2 + basicsDrawingGap, centre - drawingWidth / 2)
+        return placed.left ? centre - offset : centre + offset
+    }
+
+    func drawingY(_ placed: Drawing) -> CGFloat { lessonY(placed.lessonIndex) + pitch / 2 }
+
+    /// Each lesson to the next straight down, and to each of its drawings diagonally, ending under the leaf's stem.
+    var vines: [PlacedVine] {
+        var result: [PlacedVine] = []
+        for index in lessons.indices.dropLast() {
+            let top = lessonY(index + 1) - basicsLeafTop(lessonWidth) + vineEndTuck
+            result.append(PlacedVine(
+                id: "basics:\(lessons[index].key)", pose: .grown,
+                shape: .down(x: centre, y: lessonY(index), length: top - lessonY(index), endOffsetX: 0)))
+        }
+        for placed in drawings {
+            let y = lessonY(placed.lessonIndex)
+            let top = drawingY(placed) - basicsLeafTop(drawingWidth) + vineEndTuck
+            result.append(PlacedVine(
+                id: "basics:\(placed.drawing.key)", pose: .grown,
+                shape: .down(x: centre, y: y, length: top - y, endOffsetX: drawingX(placed) - centre)))
+        }
+        return result
     }
 }
 
-/// A drawing, hung off the lesson that teaches its letters. Nothing asks for it, so it has no number and nothing to skip.
-private struct BasicsDrawingRow: View {
-    let title: String
-    let done: Bool
+/// Journey Basics as a vine of baby leaves, grown the way the Journey is: the lessons in order straight down, each joined
+/// to the next. A lesson's drawings hang off it in the gap below it, on alternating sides, reached by a vine that runs
+/// down to them diagonally. Nothing is locked, so every leaf is open and every vine grown. A lesson not yet done or
+/// skipped has a Skip button beside it.
+private struct BasicsRoadView: View {
+    let lessons: [BasicsLesson]
+    let statuses: [String: BasicsStatus]
     let palette: AppPalette
-    let onOpen: () -> Void
+    let actions: BasicsListActions
+
+    @State private var width: CGFloat = 0
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Radii.standard.md, style: .continuous)
-        let gap = Spacing.standard.s2
-        HStack(spacing: gap) {
-            // The branch it hangs on, from under the lesson above.
-            GeometryReader { proxy in
-                Path { path in
-                    path.move(to: CGPoint(x: 1, y: -gap))
-                    path.addLine(to: CGPoint(x: 1, y: proxy.size.height / 2))
-                    path.addLine(to: CGPoint(x: proxy.size.width, y: proxy.size.height / 2))
+        let placement = BasicsRoadPlacement(lessons: lessons, width: width)
+        let next = nextBasicsLesson(lessons, statuses: statuses)?.key
+        ZStack(alignment: .topLeading) {
+            if width > 0 {
+                // Art first, under every tap target: vines, then leaves over their ends.
+                ForEach(placement.vines) { VineView(vine: $0) }
+                ForEach(Array(lessons.enumerated()), id: \.element.key) { index, _ in
+                    SkillLeafView(
+                        pose: .open, height: skillNodeHeight(placement.lessonWidth), centreX: placement.centre,
+                        centreY: placement.lessonY(index), kind: .basics)
                 }
-                .stroke(Color(argb: palette.border), lineWidth: 2)
+                ForEach(placement.drawings, id: \.drawing.key) { placed in
+                    SkillLeafView(
+                        pose: .open, height: skillNodeHeight(placement.drawingWidth), centreX: placement.drawingX(placed),
+                        centreY: placement.drawingY(placed), kind: .basics)
+                }
+                ForEach(Array(lessons.enumerated()), id: \.element.key) { index, lesson in
+                    lessonNode(lesson, upNext: next == lesson.key, y: placement.lessonY(index), placement: placement)
+                }
+                ForEach(placement.drawings, id: \.drawing.key) { placed in
+                    drawingNode(placed, placement: placement)
+                }
             }
-            .frame(width: 20)
-            .accessibilityHidden(true)
-            Button(action: onOpen) {
-                HStack(spacing: gap) {
-                    Text(title)
-                        .font(.system(size: 16))
-                        .foregroundColor(Color(argb: palette.text))
-                        .multilineTextAlignment(.leading)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    Text(done ? "Done" : "Optional").font(.system(size: 13)).foregroundColor(Color(argb: palette.textMuted))
-                }
-                .padding(.horizontal, Spacing.standard.s3)
-                .padding(.vertical, gap)
-                .frame(maxWidth: .infinity, minHeight: 48)
-                .background(shape.fill(Color(argb: palette.surface)))
-                .overlay(shape.strokeBorder(Color(argb: done ? palette.primary : palette.border), lineWidth: 1))
-                .contentShape(shape)
+        }
+        .frame(maxWidth: .infinity, minHeight: placement.height, maxHeight: placement.height, alignment: .topLeading)
+        .background(GeometryReader { proxy in
+            Color.clear
+                .onAppear { width = proxy.size.width }
+                .onChange(of: proxy.size.width) { _, new in width = new }
+        })
+        .environment(\.layoutDirection, .leftToRight)
+    }
+
+    @ViewBuilder
+    private func lessonNode(_ lesson: BasicsLesson, upNext: Bool, y: CGFloat, placement: BasicsRoadPlacement) -> some View {
+        let status = statuses[lesson.key]
+        let size = placement.lessonWidth
+        let leafHeight = basicsLeafTop(size) * 2
+        let label: String? = status == .completed ? "Done" : status == .skipped ? "Skipped" : upNext ? "Up next" : nil
+        Button(action: { actions.onOpenLesson(lesson.key) }) {
+            TitlePlate(
+                text: lesson.title,
+                color: upNext ? palette.current : status == .skipped ? palette.textMuted : palette.text,
+                check: status == .completed ? palette.primary : nil, palette: palette, subtitle: label)
+                .frame(maxWidth: size)
+                .frame(width: size, height: leafHeight)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .offset(x: placement.centre - size / 2, y: y - leafHeight / 2)
+        if status == nil {
+            // Level with the leaf, where no drawing hangs: those are in the gaps between lessons.
+            Button(action: { actions.onSkip(lesson.key) }) {
+                Text("Skip")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(Color(argb: palette.textMuted))
+                    .frame(minWidth: 44, minHeight: 44)
+                    .padding(.horizontal, 8)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityElement(children: .combine)
+            .accessibilityLabel("Skip \(lesson.title)")
+            .offset(x: placement.centre + size / 2, y: y - 22)
         }
-        .padding(.leading, 32 + gap)
+    }
+
+    private func drawingNode(_ placed: BasicsRoadPlacement.Drawing, placement: BasicsRoadPlacement) -> some View {
+        let done = statuses[placed.drawing.key] == .completed
+        let size = placement.drawingWidth
+        let leafHeight = basicsLeafTop(size) * 2
+        // Nothing asks for a drawing, so it has no number and nothing to skip.
+        return Button(action: { actions.onOpenDrawing(placed.drawing.key) }) {
+            TitlePlate(
+                text: placed.drawing.title, color: palette.text, check: done ? palette.primary : nil, palette: palette,
+                subtitle: done ? nil : "Optional")
+                .frame(maxWidth: size)
+                .frame(width: size, height: leafHeight)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .offset(x: placement.drawingX(placed) - size / 2, y: placement.drawingY(placed) - leafHeight / 2)
     }
 }
 
