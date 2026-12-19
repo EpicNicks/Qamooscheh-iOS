@@ -10,6 +10,17 @@ final class ParsleyArtTests: XCTestCase {
         XCTAssertEqual(LeafArtboard.budCentreY, 135)
     }
 
+    func testBabyLeafIsWiderAndCentred() {
+        XCTAssertEqual(LeafKind.parsle.height, 243)
+        XCTAssertEqual(LeafKind.parsle.leafCentreY, 233)
+        XCTAssertEqual(LeafKind.basics.height, 272)
+        XCTAssertEqual(LeafKind.basics.leafCentreY, 200)
+        XCTAssertEqual(LeafKind.basics.leafTopY, 108)
+        // Open, the baby leaf sits on the node's centre; closed, both share the bud.
+        XCTAssertEqual(LeafFocus.focus(0, kind: .basics), 200)
+        XCTAssertEqual(LeafFocus.focus(1, kind: .basics), 135)
+    }
+
     func testVineNumbersAreArtboardUnits() {
         let numbers = ParsleyRive.vineNumbers(VineShape(startX: 22, startY: 11, length: 44, endOffsetX: -8.8))
         XCTAssertEqual(numbers.map(\.name), ["startX", "startY", "length", "endOffsetX", "amplitude"])
@@ -53,6 +64,8 @@ final class ParsleyArtTests: XCTestCase {
     func testRiveFilesAreBundled() throws {
         let leaf = try XCTUnwrap(ParsleyRive.url(ParsleyRive.leafFile, in: ParsleyRive.bundle))
         let vine = try XCTUnwrap(ParsleyRive.url(ParsleyRive.vineFile, in: ParsleyRive.bundle))
+        let baby = try XCTUnwrap(ParsleyRive.url(ParsleyRive.babyLeafFile, in: ParsleyRive.bundle))
+        XCTAssertEqual(try Data(contentsOf: baby).count, 90105)
         XCTAssertEqual(try Data(contentsOf: leaf).count, 72285)
         XCTAssertEqual(try Data(contentsOf: vine).count, 18036)
     }

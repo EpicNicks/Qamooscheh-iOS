@@ -137,10 +137,13 @@ func basicsGlossaryPath(_ ref: String?) -> [String] {
     (ref ?? "").split(separator: "/").map(String.init)
 }
 
+/// What the way in says once every lesson is done or skipped; it has a check then.
+let basicsAllDone = "All done"
+
 /// What the way in says under its name. Skipped lessons count as dealt with.
 func basicsHint(_ lessons: [BasicsLesson], statuses: [String: BasicsStatus]) -> String {
     let done = lessons.filter { statuses[$0.key] != nil }.count
-    if nextBasicsLesson(lessons, statuses: statuses) == nil { return "All done" }
+    if nextBasicsLesson(lessons, statuses: statuses) == nil { return basicsAllDone }
     return done > 0 ? "\(done) of \(lessons.count) done" : "New to the script? Start here"
 }
 

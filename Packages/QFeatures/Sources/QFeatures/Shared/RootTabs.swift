@@ -104,6 +104,7 @@ public struct LearnTab: View {
                             onSkip: { basics.skip($0) },
                             onOpenLetters: { path.append(.glossaryPage([BasicsListView.lettersPage])) },
                             onOpenDrawing: { basicsLesson = BasicsLessonTarget(key: $0, drawing: true) }))
+                            .riveParsleyArt()
                             .transition(.move(edge: .leading))
                             .zIndex(1)
                     }
